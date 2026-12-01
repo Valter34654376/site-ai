@@ -52,10 +52,10 @@ table input,table select{min-width:180px}
 @media(max-width:1050px){.grid{grid-template-columns:repeat(2,1fr)}.main{padding:26px}}
 @media(max-width:850px){.layout{display:block}.side{position:static;width:100%;display:flex;gap:4px;overflow:auto;align-items:center}.brand{min-width:210px;border:0;margin:0;padding:3px 8px}.brand-copy span{display:none}.side button{min-width:max-content}.main{margin:0;width:100%;padding:18px;overflow-x:hidden}.form{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.top{flex-wrap:wrap}.calendar{overflow-x:auto}}
 @media(max-width:560px){.grid,.form{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}.calendar{grid-template-columns:1fr 1fr}.main{padding:14px}h1{font-size:28px}h2{font-size:21px}.card{padding:14px}.btn{width:auto;max-width:100%}th,td{font-size:12px}.metric{min-height:105px}}
-#pixModal,#parcelModal{width:min(680px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:20px;border:1px solid var(--line);border-radius:14px;color:inherit}
-#pixModal::backdrop,#parcelModal::backdrop{background:#17171599}
-#pixModal .form,#parcelModal .form{margin-top:16px}
-#parcelError,#paymentError{color:var(--danger);margin:0;font-weight:600}
+#pixModal,#parcelModal,#crudModal{width:min(680px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:20px;border:1px solid var(--line);border-radius:14px;color:inherit}
+#pixModal::backdrop,#parcelModal::backdrop,#crudModal::backdrop{background:#17171599}
+#pixModal .form,#parcelModal .form,#crudModal .form{margin-top:16px}
+#parcelError,#paymentError,#crudError{color:var(--danger);margin:0;font-weight:600}
 </style>
 <link rel="stylesheet" href="/dashboard.css">
 <link rel="stylesheet" href="/payments-online.css">
@@ -70,6 +70,15 @@ import { loadDashboard, renderDashboard, bindDashboard, readRows } from "./dashb
 import { bindPaymentSetup, openOnlinePayment, paymentRequest, renderPaymentSetup } from "./payments-online.js";
 import { bindExpenses, renderExpenses } from "./expenses.js";
 import { openEditParcelModal } from "./parcel-edit.js";
+import {
+ createReceivableWithAudit,
+ deleteClientWithAudit,
+ deleteContractWithAudit,
+ deleteEntityWithAudit,
+ deleteReceivableWithAudit,
+ reverseOrDeletePaymentWithAudit,
+ updateEntityWithAudit
+} from "./crud-helpers.js";
 
 const SUPABASE_URL="https://bdfojankowlfuezdhdjl.supabase.co";
 const SUPABASE_KEY="sb_publishable_mHNwZ6rrplQy9P-0o3wfnQ_iRC_AvYY";
@@ -145,7 +154,39 @@ function shell(body) {
      <a class="public-site-link" href="https://solar-opara-public-production.up.railway.app/" target="_blank" rel="noopener">${panelIcon("outgoing")}<span class="panel-action-text">Abrir site público</span></a>
      <button type="button" id="logout" class="logout">${panelIcon("exit")}<span class="panel-action-text">Sair</span></button>
    </div>
- </aside><main class="main${pageClass}">${body}</main></div>`;
+ </aside><main class="main${pageClass}">${body}</main><dialog id="crudModal" aria-labelledby="crudModalTitle"></dialog></div>`;
+}
+function openCrudDialog({title,subtitle="",fieldsHtml,submitLabel="Salvar alterações",danger=false,onSubmit}){
+ const dialog=$("#crudModal");
+ if(!dialog||dialog.open)return;
+ dialog.innerHTML=`<h2 id="crudModalTitle">${esc(title)}</h2>${subtitle?`<p class="muted">${esc(subtitle)}</p>`:""}
+  <form id="crudForm" class="form">${fieldsHtml}
+   <p class="full" role="alert" id="crudError" hidden></p>
+   <div class="full row"><button type="submit" class="btn${danger?" danger":""}">${esc(submitLabel)}</button><button type="button" class="btn gray" data-close-crud>Cancelar</button></div>
+  </form>`;
+ const closeBtn=dialog.querySelector("[data-close-crud]");
+ closeBtn.onclick=()=>dialog.close();
+ dialog.oncancel=null;
+ dialog.showModal();
+ const form=dialog.querySelector("#crudForm");
+ const errorBox=dialog.querySelector("#crudError");
+ const submitBtn=form.querySelector('[type="submit"]');
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  errorBox.hidden=true;
+  submitBtn.disabled=closeBtn.disabled=true;
+  dialog.oncancel=ev=>ev.preventDefault();
+  try{
+   await onSubmit(new FormData(form),dialog);
+   dialog.oncancel=null;
+   dialog.close();
+  }catch(err){
+   errorBox.textContent=err?.message||String(err);
+   errorBox.hidden=false;
+   submitBtn.disabled=closeBtn.disabled=false;
+   dialog.oncancel=null;
+  }
+ };
 }
 function bindNav(){
  const menu=$(".panel-menu"),active=menu?.querySelector('[aria-current="page"]');
@@ -281,7 +322,9 @@ async function render(){
 }
 async function clientes(){
  const {data}=await sb.from("so_clients").select("*").order("created_at",{ascending:false});
- return `<div class=top><h1>Clientes</h1><button class=btn id="newClient">+ Novo cliente</button></div><div id="clientForm"></div><table><tr><th>Nome</th><th>CPF/CNPJ</th><th>Telefone</th><th>E-mail</th><th></th></tr>${(data||[]).map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.document)}</td><td>${esc(x.phone)}</td><td>${esc(x.email)}</td><td><a class="btn small gray" href="mailto:${encodeURIComponent(x.email||"")}?subject=${encodeURIComponent("Solar Opará")}" target="_blank">E-mail</a></td></tr>`).join("")}</table>`;
+ window.__solarClients=data||[];
+ const write=canRecordPayment();
+ return `<div class=top><h1>Clientes</h1>${write?'<button class=btn id="newClient">+ Novo cliente</button>':""}</div><div id="clientForm"></div><table><tr><th>Nome</th><th>CPF/CNPJ</th><th>Telefone</th><th>E-mail</th><th>Ações</th></tr>${(data||[]).map(x=>`<tr><td><b>${esc(x.name)}</b>${x.address?`<br><small class="muted">${esc(x.address)}</small>`:""}</td><td>${esc(x.document)}</td><td>${esc(x.phone)}</td><td>${esc(x.email)}</td><td><div class="row">${write?`<button type="button" class="btn small gray" data-edit-client="${esc(x.id)}">Editar</button><button type="button" class="btn small danger" data-delete-client="${esc(x.id)}">Excluir</button>`:""}<a class="btn small gray" href="mailto:${encodeURIComponent(x.email||"")}?subject=${encodeURIComponent("Solar Opará")}" target="_blank">E-mail</a></div></td></tr>`).join("")}</table>`;
 }
 function clientForm(){return `<div class=card><form id=cf class=form><label>Nome/Razão social<input name=name required></label><label>CPF/CNPJ<input name=document></label><label>Telefone<input name=phone></label><label>E-mail<input type=email name=email></label><label class=full>Endereço<input name=address></label><label class=full>Observações<textarea name=notes></textarea></label><div class=full><button class=btn>Salvar</button></div></form></div>`}
 async function ensureAgendaXLSX(){
@@ -297,6 +340,9 @@ async function planilha(){
   readRows(sb,"so_contracts","id,event_date,event_name,so_clients(name)",query=>query.in("status",["active","completed"]))
  ]);
  events.sort((a,b)=>String(a.event_date).localeCompare(String(b.event_date)));
+ window.__solarLegacyEvents=events;
+ window.__solarLegacyNotes=notes;
+ const write=canRecordPayment();
  const contractsByDate=new Map();
  for(const contract of contracts){
   const contractsOnDate=contractsByDate.get(contract.event_date)||[];
@@ -305,16 +351,16 @@ async function planilha(){
  }
  const count=(n,one,many)=>n+" "+(n===1?one:many);
  return `<div class="top"><div><h1>Planilha importada</h1><p class="muted">${count(events.length,"compromisso","compromissos")} · ${count(notes.length,"anotação","anotações")}</p></div>
-  <button type="button" class="btn gray" data-route="receber">Ver cobranças</button></div>
+  <div class="row">${write?'<button type="button" class="btn" id="newLegacyEvent">+ Novo compromisso</button>':""}<button type="button" class="btn gray" data-route="receber">Ver cobranças</button></div></div>
   <div class="card"><label>Pesquisar na planilha<input type="search" id="legacySearch" placeholder="Evento, valor ou data"></label><p class="muted" role="status" id="legacySearchStatus"></p></div>
-  <section class="card" aria-labelledby="legacyEventsTitle"><h2 id="legacyEventsTitle">Compromissos</h2>${events.length?`<table><thead><tr><th scope="col">Data do evento</th><th scope="col">Descrição original</th><th scope="col">Aba</th><th scope="col">Contratos vigentes na data</th></tr></thead>
+  <section class="card" aria-labelledby="legacyEventsTitle"><h2 id="legacyEventsTitle">Compromissos</h2>${events.length?`<table><thead><tr><th scope="col">Data do evento</th><th scope="col">Descrição original</th><th scope="col">Aba</th><th scope="col">Contratos vigentes na data</th>${write?'<th scope="col">Ações</th>':""}</tr></thead>
   <tbody>${events.map(row=>{
    const sameDate=contractsByDate.get(row.event_date);
    const reference=sameDate?`<span class="badge">Conferir correspondência</span>${sameDate.map(title=>`<div>${esc(title)}</div>`).join("")}`:"—";
-   return `<tr data-legacy-row><td>${dateBR(row.event_date)}</td><td>${esc(row.description)}</td><td>${esc(row.source_sheet||"Planilha")}</td><td>${reference}</td></tr>`;
+   return `<tr data-legacy-row><td>${dateBR(row.event_date)}</td><td>${esc(row.description)}</td><td>${esc(row.source_sheet||"Planilha")}</td><td>${reference}</td>${write?`<td><div class="row"><button type="button" class="btn small gray" data-edit-legacy-event="${esc(row.id)}">Editar</button><button type="button" class="btn small danger" data-delete-legacy-event="${esc(row.id)}">Excluir</button></div></td>`:""}</tr>`;
   }).join("")}</tbody></table>`:'<p class="muted">Nenhum compromisso importado.</p>'}</section>
-  <section class="card" aria-labelledby="legacyNotesTitle"><h2 id="legacyNotesTitle">Anotações originais</h2>${notes.length?`<table><thead><tr><th scope="col">Anotação</th><th scope="col">Aba</th></tr></thead>
-  <tbody>${notes.map(row=>`<tr data-legacy-row><td>${esc(row.note_text)}</td><td>${esc(row.source_sheet||"Planilha")}</td></tr>`).join("")}</tbody></table>`:'<p class="muted">Nenhuma anotação importada.</p>'}</section>`;
+  <section class="card" aria-labelledby="legacyNotesTitle"><h2 id="legacyNotesTitle">Anotações originais</h2>${notes.length?`<table><thead><tr><th scope="col">Anotação</th><th scope="col">Aba</th>${write?'<th scope="col">Ações</th>':""}</tr></thead>
+  <tbody>${notes.map(row=>`<tr data-legacy-row><td>${esc(row.note_text)}</td><td>${esc(row.source_sheet||"Planilha")}</td>${write?`<td><div class="row"><button type="button" class="btn small gray" data-edit-legacy-note="${esc(row.id)}">Editar</button><button type="button" class="btn small danger" data-delete-legacy-note="${esc(row.id)}">Excluir</button></div></td>`:""}</tr>`).join("")}</tbody></table>`:'<p class="muted">Nenhuma anotação importada.</p>'}</section>`;
 }
 function agendaDate(v,X){
  if(v instanceof Date&&!isNaN(v))return v.toISOString().slice(0,10);
@@ -467,9 +513,10 @@ async function agenda(){
   readRows(sb,"so_booking_requests","id,event_date,name,event_type",q=>q.eq("status","approved"))
  ]);
  const [contracts,imported,approved]=responses.map(response=>response.status==="fulfilled"?response.value:[]);
- const current=contracts.map(x=>({event_date:x.event_date,label:x.event_name,origin:"system",subtitle:x.so_clients?.name||"",status:x.status}));
- const legacy=imported.map(x=>({event_date:String(x.event_date).slice(0,10),label:x.description,origin:"legacy",subtitle:x.source_sheet||"Planilha",status:"importado"}));
- const reservations=approved.map(x=>({event_date:x.event_date,label:x.event_type||"Reserva aprovada",origin:"reservation",subtitle:x.name,status:"aprovada"}));
+ window.__solarLegacyEvents=imported;
+ const current=contracts.map(x=>({id:x.id,event_date:x.event_date,label:x.event_name,origin:"system",subtitle:x.so_clients?.name||"",status:x.status}));
+ const legacy=imported.map(x=>({id:x.id,event_date:String(x.event_date).slice(0,10),label:x.description,origin:"legacy",subtitle:x.source_sheet||"Planilha",status:"importado"}));
+ const reservations=approved.map(x=>({id:x.id,event_date:x.event_date,label:x.event_type||"Reserva aprovada",origin:"reservation",subtitle:x.name,status:"aprovada"}));
  const evs=[...current,...legacy,...reservations].sort((a,b)=>String(a.event_date).localeCompare(String(b.event_date)));
  const originName={legacy:"PLANILHA",reservation:"RESERVA APROVADA",system:"SISTEMA"};
  const contractedDates=new Set(contracts.filter(x=>["active","completed"].includes(x.status)).map(x=>x.event_date));
@@ -490,7 +537,7 @@ async function agenda(){
   const importedRecord=reviewable&&x.origin==="legacy";
   const sameDate=importedRecord&&contractedDates.has(x.event_date);
   const note=importedRecord?`<br><small class="muted">${sameDate?"Há contrato na data. Confira a correspondência.":"Sem contrato nesta data"}</small>`:"";
-  return `<tr><td>${dateBR(x.event_date)}</td><td><b>${esc(x.label)}</b><br><span class="muted">${esc(x.subtitle)}</span></td><td>${originName[x.origin]}${note}</td>${actions?`<td>${importedRecord&&!sameDate?`<button type="button" class="btn small gray" data-route="contratos" data-open-form="newContract" data-contract-date="${esc(x.event_date)}">Novo contrato</button>`:""}</td>`:""}</tr>`;
+  return `<tr><td>${dateBR(x.event_date)}</td><td><b>${esc(x.label)}</b><br><span class="muted">${esc(x.subtitle)}</span></td><td>${originName[x.origin]}${note}</td>${actions?`<td><div class="row">${importedRecord&&!sameDate?`<button type="button" class="btn small gray" data-route="contratos" data-open-form="newContract" data-contract-date="${esc(x.event_date)}">Novo contrato</button>`:""}${importedRecord?`<button type="button" class="btn small gray" data-edit-legacy-event="${esc(x.id)}">Editar</button><button type="button" class="btn small danger" data-delete-legacy-event="${esc(x.id)}">Excluir</button>`:""}</div></td>`:""}</tr>`;
  }).join("")}</table>`:'<div class="empty">Nenhum evento neste mês.</div>'}</div>`;
 }
 function bookingStatus(v){
@@ -500,11 +547,13 @@ async function solicitacoes(){
  const {data,error}=await sb.from("so_booking_requests").select("*").order("created_at",{ascending:false});
  if(error)return `<h1>Solicitações</h1><div class="warnbox">Não foi possível carregar as solicitações.</div>`;
  const rows=data||[];
+ window.__solarBookingRequests=rows;
+ const write=canRecordPayment();
  const fresh=rows.filter(x=>x.status==="new").length,approved=rows.filter(x=>x.status==="approved").length,converted=rows.filter(x=>x.status==="converted").length;
  return `<div class="top"><div><div class="page-kicker">Site público</div><h1>Solicitações de eventos</h1><p class="muted">Pedidos enviados pelo site. Aprovar reserva a data; criar contrato reaproveita os dados sem redigitação.</p></div></div>
  <div class="grid"><div class="card metric"><span>Novas</span><b>${fresh}</b><small>aguardando retorno</small></div><div class="card metric"><span>Aprovadas</span><b>${approved}</b><small>datas reservadas</small></div><div class="card metric"><span>Convertidas</span><b>${converted}</b><small>viraram contrato</small></div><div class="card metric"><span>Total</span><b>${rows.length}</b><small>solicitações recebidas</small></div></div>
  <div class="card"><div style="overflow:auto"><table><tr><th>Recebida</th><th>Data desejada</th><th>Cliente</th><th>Evento</th><th>Convidados</th><th>Status</th><th>Ações</th></tr>
- ${rows.map(x=>{const [label,cls]=bookingStatus(x.status),contact=[x.phone,x.email].filter(Boolean).join(" · ");return `<tr><td>${dtBR(x.created_at)}</td><td><b>${dateBR(x.event_date)}</b></td><td><b>${esc(x.name)}</b><br><span class="muted">${esc(contact)}</span>${x.message?`<br><small class="muted">${esc(x.message)}</small>`:""}</td><td>${esc(x.event_type)}</td><td>${x.guest_count??"—"}</td><td><span class="badge ${cls}">${label}</span></td><td><div class="row">${x.status==="new"?`<button class="btn small" data-book-approve="${x.id}">Aprovar</button><button class="btn small gray" data-book-contract="${x.id}">Criar contrato</button><button class="btn small gray" data-book-reject="${x.id}">Recusar</button>`:x.status==="approved"?`<button class="btn small" data-book-contract="${x.id}">Criar contrato</button><button class="btn small gray" data-book-reject="${x.id}">Cancelar reserva</button>`:""}</div></td></tr>`}).join("")}
+ ${rows.map(x=>{const [label,cls]=bookingStatus(x.status),contact=[x.phone,x.email].filter(Boolean).join(" · ");return `<tr><td>${dtBR(x.created_at)}</td><td><b>${dateBR(x.event_date)}</b></td><td><b>${esc(x.name)}</b><br><span class="muted">${esc(contact)}</span>${x.message?`<br><small class="muted">${esc(x.message)}</small>`:""}</td><td>${esc(x.event_type)}</td><td>${x.guest_count??"—"}</td><td><span class="badge ${cls}">${label}</span></td><td><div class="row">${write?(x.status==="new"?`<button class="btn small" data-book-approve="${x.id}">Aprovar</button><button class="btn small gray" data-book-contract="${x.id}">Criar contrato</button><button class="btn small gray" data-book-reject="${x.id}">Recusar</button>`:x.status==="approved"?`<button class="btn small" data-book-contract="${x.id}">Criar contrato</button><button class="btn small gray" data-book-reject="${x.id}">Cancelar reserva</button>`:"")+`<button type="button" class="btn small gray" data-book-edit="${esc(x.id)}">Editar</button><button type="button" class="btn small danger" data-book-delete="${esc(x.id)}">Excluir</button>`:""}</div></td></tr>`}).join("")}
  </table></div></div>`;
 }
 async function bookingDateBusy(date){
@@ -571,8 +620,10 @@ async function contratos(){
   sb.from("so_clients").select("id,name").order("name")
  ]);
  window.__solarContracts=c||[];
+ const write=canRecordPayment();
+ const stMap={active:["ATIVO","paid"],completed:["CONCLUÍDO","paid"],draft:["RASCUNHO",""],cancelled:["CANCELADO","late"]};
  const fromSite=window.__bookingPrefill?`<div class="warnbox" style="margin-bottom:12px"><b>Contrato iniciado a partir de uma solicitação do site.</b><br><span>Confira valores, horários e condições antes de salvar.</span></div>`:"";
- return `<div class=top><h1>Contratos</h1><button class=btn id="newContract">+ Novo contrato</button></div>${fromSite}<div id=contractForm></div><table><tr><th>Evento</th><th>Cliente</th><th>Data</th><th>Total</th><th></th></tr>${(c||[]).map(x=>`<tr><td>${esc(x.event_name)}</td><td>${esc(x.so_clients?.name)}</td><td>${dateBR(x.event_date)}</td><td>${money(Number(x.rental_value)+Number(x.cleaning_fee)+Number(x.additional_value))}</td><td class=row><button class="btn small gray" data-edit-contract="${x.id}">Editar</button><button class="btn small" data-doc="${x.id}">Contrato</button><button class="btn small gray" data-manual="${x.id}">Manual</button><button class="btn small gray" data-payment-plan="${x.id}">Carnê</button></td></tr>`).join("")}</table><template id=clientOpts>${(cl||[]).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</template>`;
+ return `<div class=top><h1>Contratos</h1>${write?'<button class=btn id="newContract">+ Novo contrato</button>':""}</div>${fromSite}<div id=contractForm></div><table><tr><th>Evento</th><th>Cliente</th><th>Data</th><th>Situação</th><th>Total</th><th>Ações</th></tr>${(c||[]).map(x=>{const [stLabel,stCls]=stMap[x.status]||[String(x.status||"ATIVO").toUpperCase(),""];return `<tr><td>${esc(x.event_name)}</td><td>${esc(x.so_clients?.name)}</td><td>${dateBR(x.event_date)}</td><td><span class="badge ${stCls}">${stLabel}</span></td><td>${money(Number(x.rental_value)+Number(x.cleaning_fee)+Number(x.additional_value))}</td><td class=row>${write?`<button class="btn small gray" data-edit-contract="${x.id}">Editar</button><button class="btn small danger" data-delete-contract="${x.id}">Excluir</button>`:""}<button class="btn small" data-doc="${x.id}">Contrato</button><button class="btn small gray" data-manual="${x.id}">Manual</button><button class="btn small gray" data-payment-plan="${x.id}">Carnê</button></td></tr>`}).join("")}</table><template id=clientOpts>${(cl||[]).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</template>`;
 }
 function contractDateTimeInput(v){
  if(!v)return "";
@@ -609,6 +660,7 @@ function contractForm(data=null,dueDate="",installments=1,entry=null){
  <label class=full>Caução/garantia<input name=guarantee_text value="${v(data?.guarantee_text)}"></label>
  <label>Forma de pagamento<select name=payment_terms>${paymentOptions}</select></label>
  <label>Parcelas do saldo<select name=installment_count>${Array.from({length:12},(_,i)=>i+1).map(n=>`<option value="${n}"${n===installments?" selected":""}>${n}x</option>`).join("")}</select></label>
+ ${editing?`<label>Situação do contrato<select name=status>${[["active","Ativo"],["completed","Concluído"],["draft","Rascunho"],["cancelled","Cancelado"]].map(([val,lbl])=>`<option value="${val}"${(data?.status||"active")===val?" selected":""}>${lbl}</option>`).join("")}</select></label>`:""}
  <p class="muted full">Pix parcelado = cobranças Pix mensais independentes (não é crédito bancário). Boleto bancário: registro e controle das parcelas; emissão de boleto exige integração com o banco.</p>
  <label class=full>Observações<textarea name=observations>${v(data?.observations)}</textarea></label>
  <div class="full row"><button type=submit class=btn>${editing?"Salvar alterações":"Salvar contrato e gerar cobrança"}</button>${editing?'<button type=button class="btn gray" id="cancelContractEdit">Cancelar</button>':""}</div>
@@ -652,8 +704,9 @@ async function saveContractForm(form){
  if(submit.disabled)return;
  submit.disabled=true;
  const f=new FormData(form);
- const {contract_id:contractId,due_date:dueDate,installment_count:installments,...contract}=Object.fromEntries(f);
+ const {contract_id:contractId,due_date:dueDate,installment_count:installments,status:nextStatus,...contract}=Object.fromEntries(f);
  const requestId=!contractId&&window.__bookingContractRequestId;
+ const existing=(window.__solarContracts||[]).find(x=>String(x.id)===String(contractId));
  try{
   let conflictQ=sb.from("so_contracts").select("id").eq("event_date",contract.event_date).eq("status","active");
   if(contractId)conflictQ=conflictQ.neq("id",contractId);
@@ -661,17 +714,51 @@ async function saveContractForm(form){
   if(conflictError)throw conflictError;
   if(conflict?.length&&!confirm("Já existe outro evento ativo nesta data. Deseja continuar?"))return;
 
-  const {data:result,error}=await sb.rpc("so_save_contract_plan",{
+  let result=null;
+  const {data:rpcData,error}=await sb.rpc("so_save_contract_plan",{
    p_contract:contract,p_due_date:dueDate||contract.event_date||null,
    p_installment_count:Number(installments||1),p_contract_id:contractId||null
   });
-  if(error||!result?.ok)throw error||Error("Não foi possível salvar o contrato.");
+  if(error||!rpcData?.ok){
+   const msg=String(error?.message||"");
+   if(contractId&&/Já existem pagamentos/i.test(msg)){
+    if(!confirm("Este contrato já possui pagamentos registrados. Deseja salvar apenas os dados cadastrais/valores do contrato sem alterar as parcelas existentes?"))throw error;
+    const directPatch={
+     client_id:contract.client_id,
+     event_name:String(contract.event_name||"").trim(),
+     event_date:contract.event_date,
+     setup_at:contract.setup_at||null,
+     start_at:contract.start_at||null,
+     end_at:contract.end_at||null,
+     teardown_at:contract.teardown_at||null,
+     capacity:contract.capacity?Number(contract.capacity):null,
+     rental_value:Number(contract.rental_value||0),
+     cleaning_fee:Number(contract.cleaning_fee||0),
+     additional_services:contract.additional_services||null,
+     additional_value:Number(contract.additional_value||0),
+     guarantee_text:contract.guarantee_text||null,
+     payment_terms:contract.payment_terms||"PIX",
+     observations:contract.observations||null,
+     status:nextStatus||existing?.status||"active"
+    };
+    await updateEntityWithAudit({client:sb,audit,table:"so_contracts",entity:"contract",id:contractId,values:directPatch,previous:existing?{event_name:existing.event_name,event_date:existing.event_date,rental_value:existing.rental_value,cleaning_fee:existing.cleaning_fee,additional_value:existing.additional_value,payment_terms:existing.payment_terms,status:existing.status}:null});
+    toast("Dados do contrato atualizados (parcelas mantidas).");
+    await render();
+    return;
+   }
+   throw error||Error("Não foi possível salvar o contrato.");
+  }
+  result=rpcData;
+  if(contractId&&nextStatus&&nextStatus!==(existing?.status||"active")){
+   const {error:stErr}=await sb.from("so_contracts").update({status:nextStatus}).eq("id",contractId);
+   if(stErr)throw stErr;
+  }
   if(requestId){
    window.__bookingContractRequestId=null;
    window.__bookingPrefill=null;
   }
   await audit(contractId?"update":"create","contract",result.contract_id,{
-   event:contract.event_name,total:result.total,method:result.method,installments:result.installment_count,entry:result.entry_amount
+   event:contract.event_name,total:result.total,method:result.method,installments:result.installment_count,entry:result.entry_amount,status:nextStatus||existing?.status||"active"
   }).catch(console.warn);
 
   if(requestId){
@@ -728,6 +815,7 @@ async function receber(){
    canRecordPayment()&&(online||eligible)?'<button type="button" class="btn small" data-online-payment="'+id+'">'+(online?"Ver link":"Link de pagamento")+'</button>':"",
    canRecordPayment()&&!online&&!cancelled?'<button type="button" class="btn small'+(eligible?' gray':'')+'" data-pix="'+id+'">'+(full?"Ver pagamento":"Cobrar / confirmar")+'</button>':"",
    canRecordPayment()&&!online&&!cancelled?'<button type="button" class="btn small gray" data-edit-parcel="'+id+'">Editar parcela</button>':"",
+   canRecordPayment()&&!online?'<button type="button" class="btn small danger" data-delete-parcel="'+id+'">Excluir</button>':"",
    !online?'<button type="button" class="btn small gray" data-print-charge="'+id+'">Imprimir cobrança</button>':""
   ].join("");
   group.rows.push('<tr><td>'+dateBR(item.due_date)+'</td><td>'+money(item.amount)+'<br><small class="muted">'+esc(item.description)+'</small></td>'+
@@ -747,7 +835,7 @@ async function receber(){
   </details>`;
  }).join("");
  return `<div class="top"><div><h1>Cobranças</h1><p class="muted">Abra um contrato para ver as parcelas e os pagamentos.</p></div>
-  <button type="button" class="btn gray" data-route="planilha">Ver planilha importada</button></div>
+  <div class="row">${canRecordPayment()?'<button type="button" class="btn" id="newParcel">+ Nova parcela</button>':""}<button type="button" class="btn gray" data-route="planilha">Ver planilha importada</button></div></div>
   ${plans||'<div class="empty">Nenhuma cobrança cadastrada.</div>'}
   <dialog id="pixModal" aria-labelledby="paymentTitle"></dialog><dialog id="parcelModal" aria-labelledby="parcelEditTitle"></dialog><dialog id="onlinePaymentModal" aria-labelledby="onlinePaymentTitle"></dialog>`;
 }
@@ -758,10 +846,12 @@ async function recebimentos(){
  ]);
  const onlineReceipts=new Set((markers||[]).map(marker=>marker.payment_id));
  if(error)return `<h1>Recebimentos</h1><div class="warnbox">${esc(error.message)}</div>`;
- return `<div class=top><h1>Pagamentos</h1><button class="btn gray" id=csvPay>Exportar CSV</button></div><table><tr><th>Data</th><th>Cliente</th><th>Evento</th><th>Valor</th><th>Forma</th><th>Referência</th><th></th></tr>${(data||[]).map(x=>{let cl=x.so_receivables?.so_contracts?.so_clients,ev=x.so_receivables?.so_contracts?.event_name,subj=`Solar Opará – Pagamento confirmado – ${ev||""}`,body=`Olá ${cl?.name||""},%0D%0A%0D%0AConfirmamos o recebimento de ${money(x.amount)} referente ao evento ${ev||""}.%0D%0AData: ${dtBR(x.paid_at)}.%0D%0AForma: ${x.method||"PIX"}.%0D%0A%0D%0AAtenciosamente,%0D%0ASolar Opará`;return `<tr><td>${dtBR(x.paid_at)}</td><td>${esc(cl?.name)}</td><td>${esc(ev)}</td><td>${money(x.amount)}</td><td>${esc(x.method||"PIX")}</td><td>${esc(x.reference)}</td><td><div class=row>${onlineReceipts.has(x.id)?'<span class="badge paid">Sicoob</span>':canRecordPayment()?'<button class="btn small" data-payment-edit="'+esc(x.id)+'" data-receivable="'+esc(x.receivable_id)+'">Editar</button>':""}<button class="btn small gray" data-receipt="${x.id}">Recibo</button><a class="btn small" target=_blank href="mailto:${encodeURIComponent(cl?.email||"")}?subject=${encodeURIComponent(subj)}&body=${body}">E-mail</a></div></td></tr>`}).join("")}</table><dialog id=pixModal aria-labelledby=paymentTitle></dialog>`;
+ window.__solarPayments=data||[];
+ return `<div class=top><h1>Pagamentos</h1><button class="btn gray" id=csvPay>Exportar CSV</button></div><table><tr><th>Data</th><th>Cliente</th><th>Evento</th><th>Valor</th><th>Forma</th><th>Referência</th><th></th></tr>${(data||[]).map(x=>{let cl=x.so_receivables?.so_contracts?.so_clients,ev=x.so_receivables?.so_contracts?.event_name,subj=`Solar Opará – Pagamento confirmado – ${ev||""}`,body=`Olá ${cl?.name||""},%0D%0A%0D%0AConfirmamos o recebimento de ${money(x.amount)} referente ao evento ${ev||""}.%0D%0AData: ${dtBR(x.paid_at)}.%0D%0AForma: ${x.method||"PIX"}.%0D%0A%0D%0AAtenciosamente,%0D%0ASolar Opará`;return `<tr><td>${dtBR(x.paid_at)}</td><td>${esc(cl?.name)}</td><td>${esc(ev)}</td><td>${money(x.amount)}</td><td>${esc(x.method||"PIX")}</td><td>${esc(x.reference)}</td><td><div class=row>${onlineReceipts.has(x.id)?'<span class="badge paid">Sicoob</span>':canRecordPayment()?'<button class="btn small" data-payment-edit="'+esc(x.id)+'" data-receivable="'+esc(x.receivable_id)+'">Editar</button><button class="btn small danger" data-delete-payment="'+esc(x.id)+'">Excluir</button>':""}<button class="btn small gray" data-receipt="${x.id}">Recibo</button><a class="btn small" target=_blank href="mailto:${encodeURIComponent(cl?.email||"")}?subject=${encodeURIComponent(subj)}&body=${body}">E-mail</a></div></td></tr>`}).join("")}</table><dialog id=pixModal aria-labelledby=paymentTitle></dialog>`;
 }
 async function despesas(){
- const records=await readRows(sb,"so_expenses","id,expense_date,description,category,amount").catch(()=>null);
+ const records=await readRows(sb,"so_expenses","id,expense_date,description,category,amount,notes").catch(()=>null);
+ window.__solarExpenses=records||[];
  return renderExpenses(records,{dateBR,esc,money},canRecordPayment());
 }
 function nfStatusLabel(v){
@@ -840,6 +930,7 @@ async function nfse(){
  const {data,error}=await sb.from("so_nfse").select("*,so_contracts(event_name,event_date,rental_value,cleaning_fee,additional_value,client_id,so_clients(name,email,document,address,phone))").order("created_at",{ascending:false});
  if(error)return `<h1>NFS-e</h1><div class="warnbox">${esc(error.message)}</div>`;
  const rows=data||[];window.__solarNfse=rows;
+ const write=canRecordPayment();
  const draft=rows.filter(x=>x.status==="draft").length,ready=rows.filter(x=>x.status==="ready").length,issued=rows.filter(x=>x.status==="issued").length,issuedValue=rows.filter(x=>x.status==="issued").reduce((a,x)=>a+Number(x.amount||0),0);
  return `<style>
  .nf-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:14px 0}.nf-kpis .card{margin:0}.nf-kpis span{display:block;color:#817c72;font-size:12px}.nf-kpis b{display:block;font-size:25px;margin-top:5px}.nf-banner{display:flex;justify-content:space-between;gap:16px;align-items:center}.nf-banner .row{flex-wrap:wrap}.nf-party{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:8px 0 18px}.nf-party>div{background:#faf7f1;border:1px solid #e8dfd2;border-radius:10px;padding:10px}.nf-party span{display:block;color:#888277;font-size:11px;text-transform:uppercase;letter-spacing:.5px}.nf-party b{display:block;margin-top:4px}.nf-editor{margin-top:14px}.nf-actions{display:flex;gap:6px;flex-wrap:wrap}.badge.ready{background:#fff1c9;color:#7a5311}.badge.late{background:#fde0dc;color:#9b3025}.nf-num{font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all}@media(max-width:900px){.nf-kpis,.nf-party{grid-template-columns:1fr 1fr}}@media(max-width:560px){.nf-kpis,.nf-party{grid-template-columns:1fr}}
@@ -848,7 +939,7 @@ async function nfse(){
  <div class="warnbox nf-banner"><div><b>Emissão de NFS-e — Pirapora/MG</b><br><span>Prepare os dados aqui e conclua a emissão no portal oficial quando necessário.</span></div><div class="row"><a class="btn" target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/">Emitir NFS-e</a><a class="btn gray" target="_blank" rel="noopener" href="https://www.gov.br/pt-br/servicos/consultar-nota-fiscal-de-servico-eletronica">Consultar nota</a></div></div>
  <div class="nf-kpis"><div class="card"><span>Rascunhos</span><b>${draft}</b></div><div class="card"><span>Prontas</span><b>${ready}</b></div><div class="card"><span>Emitidas</span><b>${issued}</b></div><div class="card"><span>Valor emitido</span><b>${money(issuedValue)}</b></div></div>
  <div class="card"><h2>Notas fiscais</h2>${rows.length?`<div style="overflow:auto"><table><tr><th>Evento</th><th>Cliente</th><th>Data</th><th>Valor</th><th>Status</th><th>Número / chave</th><th>Ações</th></tr>
- ${rows.map(x=>{const c=x.so_contracts||{},cl=c.so_clients||{},amount=x.amount??nfContractTotal(c),competence=x.competence_date||c.event_date||"";return `<tr><td><b>${esc(c.event_name||"—")}</b></td><td>${esc(cl.name||"—")}<br><span class="muted">${esc(cl.document||"CPF/CNPJ não informado")}</span></td><td>${dateBR(competence)}</td><td>${money(amount)}</td><td><span class="badge ${nfStatusClass(x.status)}">${nfStatusLabel(x.status)}</span></td><td><span class="nf-num">${esc(x.nfse_number||x.number_key||"—")}</span>${x.access_key?`<br><span class="muted nf-num">${esc(x.access_key)}</span>`:""}</td><td><div class="nf-actions">${x.status!=="issued"?`<button class="btn small gray" data-nf-edit="${x.id}">Editar</button><button class="btn small gray" data-nf-copy="${x.id}">Copiar</button><a class="btn small" target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/">Emitir</a><button class="btn small" data-nf-issue="${x.id}">Registrar</button>`:`<a class="btn small gray" target="_blank" rel="noopener" href="https://www.gov.br/pt-br/servicos/consultar-nota-fiscal-de-servico-eletronica">Consultar</a>`}</div></td></tr>`}).join("")}</table></div>`:'<div class="empty">Nenhuma NFS-e cadastrada.</div>'}</div>
+ ${rows.map(x=>{const c=x.so_contracts||{},cl=c.so_clients||{},amount=x.amount??nfContractTotal(c),competence=x.competence_date||c.event_date||"";return `<tr><td><b>${esc(c.event_name||"—")}</b></td><td>${esc(cl.name||"—")}<br><span class="muted">${esc(cl.document||"CPF/CNPJ não informado")}</span></td><td>${dateBR(competence)}</td><td>${money(amount)}</td><td><span class="badge ${nfStatusClass(x.status)}">${nfStatusLabel(x.status)}</span></td><td><span class="nf-num">${esc(x.nfse_number||x.number_key||"—")}</span>${x.access_key?`<br><span class="muted nf-num">${esc(x.access_key)}</span>`:""}</td><td><div class="nf-actions">${x.status!=="issued"?`${write?`<button class="btn small gray" data-nf-edit="${x.id}">Editar</button>`:""}<button class="btn small gray" data-nf-copy="${x.id}">Copiar</button><a class="btn small" target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/">Emitir</a>${write?`<button class="btn small" data-nf-issue="${x.id}">Registrar</button>`:""}`:`${write?`<button class="btn small gray" data-nf-issue="${x.id}">Editar</button>`:""}<a class="btn small gray" target="_blank" rel="noopener" href="https://www.gov.br/pt-br/servicos/consultar-nota-fiscal-de-servico-eletronica">Consultar</a>`}${write?`<button class="btn small danger" data-nf-delete="${x.id}">Excluir</button>`:""}</div></td></tr>`}).join("")}</table></div>`:'<div class="empty">Nenhuma NFS-e cadastrada.</div>'}</div>
  <div id="nfForm"></div>`;
 }
 async function usuarios(){
@@ -867,8 +958,17 @@ async function usuarios(){
 async function auditoria(){
  if(profile.role!=="admin")return `<h1>Histórico</h1><div class=warnbox>Acesso exclusivo da administração.</div>`;
  const {data}=await sb.from("so_audit").select("*").order("created_at",{ascending:false}).limit(200);
- const actionLabel=v=>({create:"Criado",update:"Atualizado",issue:"Nota emitida",confirm_payment:"Pagamento confirmado",import:"Importado",export:"Exportado"}[v]||String(v||"Atividade"));
- return `<div class="top"><div><div class="page-kicker">Administração</div><h1>Histórico de atividades</h1><p class="muted">Registro das principais ações realizadas no sistema.</p></div></div><table><tr><th>Data</th><th>Atividade</th><th>Área</th><th></th></tr>${(data||[]).map(x=>`<tr><td>${dtBR(x.created_at)}</td><td>${esc(actionLabel(x.action))}</td><td>${esc(x.entity||"Sistema")}</td><td><details><summary>Detalhes</summary><code>${esc(JSON.stringify(x.details))}</code></details></td></tr>`).join("")}</table>`;
+ const actionLabel=v=>({
+  create:"Criado",update:"Atualizado",delete:"Excluído",reverse_payment:"Estornado / excluído",
+  issue:"Nota emitida",confirm_payment:"Pagamento confirmado",approve:"Aprovado",reject:"Recusado / cancelado",
+  prepare_contract:"Contrato iniciado",convert:"Convertido em contrato",import:"Importado",export:"Exportado"
+ }[v]||String(v||"Atividade"));
+ const entityLabel=v=>({
+  client:"Cliente",contract:"Contrato",receivable:"Parcela / cobrança",payment:"Pagamento",
+  expense:"Despesa",nfse:"Nota fiscal",booking_request:"Solicitação",legacy_event:"Compromisso da planilha",
+  legacy_note:"Anotação da planilha",user:"Equipe / acesso",agenda:"Agenda",agenda_pdf:"Agenda PDF"
+ }[v]||String(v||"Sistema"));
+ return `<div class="top"><div><div class="page-kicker">Administração</div><h1>Histórico de atividades</h1><p class="muted">Registro auditável e não editável de todas as criações, edições e exclusões no sistema.</p></div><span class="badge">Somente leitura</span></div><table><tr><th>Data</th><th>Atividade</th><th>Área</th><th>Registro</th></tr>${(data||[]).map(x=>`<tr><td>${dtBR(x.created_at)}</td><td>${esc(actionLabel(x.action))}</td><td>${esc(entityLabel(x.entity))}</td><td><details><summary>Detalhes</summary><code>${esc(JSON.stringify(x.details))}</code></details></td></tr>`).join("")}</table>`;
 }
 
 function emv(i,v){return i+String(v.length).padStart(2,"0")+v}function crc(s){let c=65535;for(const h of s){c^=h.charCodeAt(0)<<8;for(let i=0;i<8;i++)c=(c&32768)?((c<<1)^4129)&65535:(c<<1)&65535}return c.toString(16).toUpperCase().padStart(4,"0")}
@@ -1057,40 +1157,274 @@ function bindPage(){
  document.querySelectorAll("[data-book-approve]").forEach(b=>b.onclick=()=>approveBooking(b.dataset.bookApprove));
  document.querySelectorAll("[data-book-reject]").forEach(b=>b.onclick=()=>rejectBooking(b.dataset.bookReject));
  document.querySelectorAll("[data-book-contract]").forEach(b=>b.onclick=()=>prepareBookingContract(b.dataset.bookContract));
+ document.querySelectorAll("[data-book-edit]").forEach(b=>b.onclick=()=>{
+  const req=(window.__solarBookingRequests||[]).find(x=>String(x.id)===String(b.dataset.bookEdit));
+  if(!req)return toast("Solicitação não encontrada");
+  const statusOpts=[["new","Nova"],["approved","Aprovada"],["rejected","Recusada"],["converted","Contrato"]].map(([v,l])=>`<option value="${v}"${req.status===v?" selected":""}>${l}</option>`).join("");
+  openCrudDialog({
+   title:"Editar solicitação",
+   fieldsHtml:`<label>Nome<input name="name" required value="${esc(req.name||"")}"></label>
+    <label>E-mail<input type="email" name="email" value="${esc(req.email||"")}"></label>
+    <label>Telefone<input name="phone" value="${esc(req.phone||"")}"></label>
+    <label>Evento<input name="event_type" required value="${esc(req.event_type||"")}"></label>
+    <label>Data desejada<input type="date" name="event_date" required value="${esc(req.event_date||"")}"></label>
+    <label>Convidados<input type="number" min="0" name="guest_count" value="${esc(req.guest_count??"")}"></label>
+    <label>Status<select name="status">${statusOpts}</select></label>
+    <label class="full">Mensagem<textarea name="message">${esc(req.message||"")}</textarea></label>`,
+   onSubmit:async f=>{
+    const values={
+     name:String(f.get("name")||"").trim(),
+     email:String(f.get("email")||"").trim()||null,
+     phone:String(f.get("phone")||"").trim()||null,
+     event_type:String(f.get("event_type")||"").trim(),
+     event_date:String(f.get("event_date")||""),
+     guest_count:f.get("guest_count")?Number(f.get("guest_count")):null,
+     status:String(f.get("status")||req.status),
+     message:String(f.get("message")||"").trim()||null,
+     updated_at:new Date().toISOString()
+    };
+    if(!values.name||!values.event_type||!values.event_date)throw Error("Preencha nome, evento e data desejada.");
+    await updateEntityWithAudit({client:sb,audit,table:"so_booking_requests",entity:"booking_request",id:req.id,values,previous:{name:req.name,event_type:req.event_type,event_date:req.event_date,status:req.status}});
+    toast("Solicitação atualizada.");
+    await render();
+   }
+  });
+ });
+ document.querySelectorAll("[data-book-delete]").forEach(b=>b.onclick=async()=>{
+  const req=(window.__solarBookingRequests||[]).find(x=>String(x.id)===String(b.dataset.bookDelete));
+  if(!req)return toast("Solicitação não encontrada");
+  if(!confirm(`Excluir a solicitação de "${req.name}" (${dateBR(req.event_date)})?`))return;
+  b.disabled=true;
+  try{
+   await deleteEntityWithAudit({client:sb,audit,table:"so_booking_requests",entity:"booking_request",id:req.id,snapshot:{name:req.name,event_type:req.event_type,event_date:req.event_date,status:req.status}});
+   toast("Solicitação excluída.");
+   await render();
+  }catch(err){b.disabled=false;toast(err?.message||String(err))}
+ });
 
- if($("#googleUserForm"))$("#googleUserForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),email=String(f.get("email")||"").trim().toLowerCase(),name=String(f.get("name")||"").trim(),role=String(f.get("role")||"operator");const {data,error}=await publicClient.rpc("so_google_create_user",{p_token:sessionToken,p_email:email,p_name:name,p_role:role});if(error||!data?.ok)return toast(data?.error==="user_exists"?"E-mail já cadastrado":"Não foi possível liberar o usuário");toast("Acesso Google liberado");e.target.reset();render()};
- document.querySelectorAll("[data-google-save]").forEach(b=>b.onclick=async()=>{const id=b.dataset.googleSave,input=document.querySelector(`[data-google-input="${id}"]`),email=String(input?.value||"").trim().toLowerCase();if(!email)return toast("Informe o e-mail Google");b.disabled=true;const {data,error}=await publicClient.rpc("so_google_set_email",{p_token:sessionToken,p_user_id:id,p_email:email});b.disabled=false;if(error||!data?.ok)return toast(data?.error==="email_in_use"?"Este e-mail já está em uso":"Não foi possível vincular o e-mail");toast("Conta Google vinculada");render()});
+ if($("#googleUserForm"))$("#googleUserForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),email=String(f.get("email")||"").trim().toLowerCase(),name=String(f.get("name")||"").trim(),role=String(f.get("role")||"operator");const {data,error}=await publicClient.rpc("so_google_create_user",{p_token:sessionToken,p_email:email,p_name:name,p_role:role});if(error||!data?.ok)return toast(data?.error==="user_exists"?"E-mail já cadastrado":"Não foi possível liberar o usuário");await audit("create","user",data.id||email,{name,email,role}).catch(console.warn);toast("Acesso Google liberado");e.target.reset();render()};
+ document.querySelectorAll("[data-google-save]").forEach(b=>b.onclick=async()=>{const id=b.dataset.googleSave,input=document.querySelector(`[data-google-input="${id}"]`),email=String(input?.value||"").trim().toLowerCase();if(!email)return toast("Informe o e-mail Google");b.disabled=true;const {data,error}=await publicClient.rpc("so_google_set_email",{p_token:sessionToken,p_user_id:id,p_email:email});b.disabled=false;if(error||!data?.ok)return toast(data?.error==="email_in_use"?"Este e-mail já está em uso":"Não foi possível vincular o e-mail");await audit("update","user",id,{google_email:email}).catch(console.warn);toast("Conta Google vinculada");render()});
  document.querySelectorAll("[data-nfse-permission]").forEach(box=>box.onchange=async()=>{
     const allowed=box.checked;box.disabled=true;
     const {data,error}=await publicClient.rpc("so_nfse_set_permission",{p_token:sessionToken,p_user_id:box.dataset.nfsePermission,p_allowed:allowed});
     if(error||!data?.ok){box.checked=!allowed;toast("Erro ao alterar a permissão fiscal");}
-    else toast(allowed?"Permissão de NFS-e concedida":"Permissão de NFS-e revogada");
+    else{await audit("update","user",box.dataset.nfsePermission,{can_issue_nfse:allowed}).catch(console.warn);toast(allowed?"Permissão de NFS-e concedida":"Permissão de NFS-e revogada");}
     box.disabled=false;
  });
- document.querySelectorAll("[data-local-toggle]").forEach(b=>b.onclick=async()=>{const active=b.dataset.active!=="true";const {data,error}=await publicClient.rpc("so_local_set_active",{p_token:sessionToken,p_user_id:b.dataset.localToggle,p_active:active});if(error||!data?.ok)return toast("Não foi possível alterar o usuário");toast(active?"Usuário reativado":"Usuário bloqueado");render()});
+ document.querySelectorAll("[data-local-toggle]").forEach(b=>b.onclick=async()=>{const active=b.dataset.active!=="true";const {data,error}=await publicClient.rpc("so_local_set_active",{p_token:sessionToken,p_user_id:b.dataset.localToggle,p_active:active});if(error||!data?.ok)return toast("Não foi possível alterar o usuário");await audit("update","user",b.dataset.localToggle,{active}).catch(console.warn);toast(active?"Usuário reativado":"Usuário bloqueado");render()});
 
  if($("#newClient"))$("#newClient").onclick=()=>{$("#clientForm").innerHTML=clientForm();$("#cf").onsubmit=async e=>{e.preventDefault();let o=Object.fromEntries(new FormData(e.target));let {data,error}=await sb.from("so_clients").insert(o).select().single();if(error)return toast(error.message);await audit("create","client",data.id,{name:data.name});toast("Cliente salvo");render()}};
+ document.querySelectorAll("[data-edit-client]").forEach(b=>b.onclick=()=>{
+  const cl=(window.__solarClients||[]).find(x=>String(x.id)===String(b.dataset.editClient));
+  if(!cl)return toast("Cliente não encontrado");
+  openCrudDialog({
+   title:"Editar cliente",
+   fieldsHtml:`<label>Nome/Razão social<input name="name" required value="${esc(cl.name||"")}"></label>
+    <label>CPF/CNPJ<input name="document" value="${esc(cl.document||"")}"></label>
+    <label>Telefone<input name="phone" value="${esc(cl.phone||"")}"></label>
+    <label>E-mail<input type="email" name="email" value="${esc(cl.email||"")}"></label>
+    <label class="full">Endereço<input name="address" value="${esc(cl.address||"")}"></label>
+    <label class="full">Observações<textarea name="notes">${esc(cl.notes||"")}</textarea></label>`,
+   onSubmit:async f=>{
+    const values={
+     name:String(f.get("name")||"").trim(),
+     document:String(f.get("document")||"").trim()||null,
+     phone:String(f.get("phone")||"").trim()||null,
+     email:String(f.get("email")||"").trim()||null,
+     address:String(f.get("address")||"").trim()||null,
+     notes:String(f.get("notes")||"").trim()||null
+    };
+    if(!values.name)throw Error("Informe o nome do cliente.");
+    await updateEntityWithAudit({client:sb,audit,table:"so_clients",entity:"client",id:cl.id,values,previous:{name:cl.name,document:cl.document,phone:cl.phone,email:cl.email}});
+    toast("Cliente atualizado.");
+    await render();
+   }
+  });
+ });
+ document.querySelectorAll("[data-delete-client]").forEach(b=>b.onclick=async()=>{
+  const cl=(window.__solarClients||[]).find(x=>String(x.id)===String(b.dataset.deleteClient));
+  if(!cl)return toast("Cliente não encontrado");
+  if(!confirm(`Excluir o cliente "${cl.name}"?`))return;
+  b.disabled=true;
+  try{
+   await deleteClientWithAudit({client:sb,audit,clientId:cl.id,cascadeContracts:false});
+   toast("Cliente excluído.");
+   await render();
+  }catch(err){
+   const msg=err?.message||String(err);
+   if(/contrato\(s\) vinculado\(s\)/i.test(msg)){
+    if(confirm(`${msg}\n\nDeseja excluir o cliente E TODOS os contratos, parcelas, pagamentos e notas vinculados?`)){
+     try{
+      await deleteClientWithAudit({client:sb,audit,clientId:cl.id,cascadeContracts:true});
+      toast("Cliente e contratos vinculados excluídos.");
+      await render();
+      return;
+     }catch(cascadeErr){toast(cascadeErr?.message||String(cascadeErr))}
+    }
+   }else{
+    toast(msg);
+   }
+   b.disabled=false;
+  }
+ });
+
  if($("#newContract"))$("#newContract").onclick=()=>{window.__bookingPrefill=null;window.__bookingContractRequestId=null;$("#contractForm").innerHTML=contractForm();bindPaymentPlan($("#ctf"));$("#ctf").onsubmit=async e=>{e.preventDefault();await saveContractForm(e.target)}};
  if(route==="contratos"&&window.__bookingPrefill&&$("#contractForm")){const p=window.__bookingPrefill;$("#contractForm").innerHTML=contractForm(p,p.event_date||"",1);bindPaymentPlan($("#ctf"));$("#contractForm").scrollIntoView({behavior:"smooth",block:"start"});$("#ctf").onsubmit=async e=>{e.preventDefault();await saveContractForm(e.target)}};
  document.querySelectorAll("[data-edit-contract]").forEach(b=>b.onclick=async()=>{
- const id=b.dataset.editContract;
- const item=(window.__solarContracts||[]).find(x=>String(x.id)===String(id));
- if(!item)return toast("Contrato não encontrado");
- const {data:rows,error}=await sb.from("so_receivables").select("amount,due_date,is_entry").eq("contract_id",id).neq("status","cancelled").order("due_date");
- if(error)return toast("Não foi possível carregar as cobranças do contrato.");
- const entry=(rows||[]).find(row=>row.is_entry);
- const installments=(rows||[]).filter(row=>!row.is_entry);
- $("#contractForm").innerHTML=contractForm(item,installments[0]?.due_date||item.event_date||"",Math.max(1,installments.length),entry);
- bindPaymentPlan($("#ctf"));
- $("#contractForm").scrollIntoView({behavior:"smooth",block:"start"});
- $("#ctf").onsubmit=async e=>{e.preventDefault();await saveContractForm(e.target)};
- if($("#cancelContractEdit"))$("#cancelContractEdit").onclick=()=>{$("#contractForm").innerHTML=""};
-});
+  const id=b.dataset.editContract;
+  const item=(window.__solarContracts||[]).find(x=>String(x.id)===String(id));
+  if(!item)return toast("Contrato não encontrado");
+  const {data:rows,error}=await sb.from("so_receivables").select("amount,due_date,is_entry").eq("contract_id",id).neq("status","cancelled").order("due_date");
+  if(error)return toast("Não foi possível carregar as cobranças do contrato.");
+  const entry=(rows||[]).find(row=>row.is_entry);
+  const installments=(rows||[]).filter(row=>!row.is_entry);
+  $("#contractForm").innerHTML=contractForm(item,installments[0]?.due_date||item.event_date||"",Math.max(1,installments.length),entry);
+  bindPaymentPlan($("#ctf"));
+  $("#contractForm").scrollIntoView({behavior:"smooth",block:"start"});
+  $("#ctf").onsubmit=async e=>{e.preventDefault();await saveContractForm(e.target)};
+  if($("#cancelContractEdit"))$("#cancelContractEdit").onclick=()=>{$("#contractForm").innerHTML=""};
+ });
+ document.querySelectorAll("[data-delete-contract]").forEach(b=>b.onclick=async()=>{
+  const id=b.dataset.deleteContract;
+  const item=(window.__solarContracts||[]).find(x=>String(x.id)===String(id));
+  if(!item)return toast("Contrato não encontrado");
+  if(!confirm(`Apagar o contrato "${item.event_name}" (${dateBR(item.event_date)}) e todas as parcelas, pagamentos e NFS-e vinculados?`))return;
+  b.disabled=true;
+  try{
+   await deleteContractWithAudit({client:sb,audit,contractId:id});
+   toast("Contrato apagado.");
+   await render();
+  }catch(err){b.disabled=false;toast(err?.message||String(err))}
+ });
+
+ if($("#newParcel"))$("#newParcel").onclick=async()=>{
+  const {data:contracts,error}=await sb.from("so_contracts").select("id,event_name,event_date,so_clients(name)").neq("status","cancelled").order("event_date",{ascending:false});
+  if(error)return toast("Não foi possível carregar os contratos.");
+  const opts=`<option value="">Cobrança avulsa (sem contrato)</option>`+(contracts||[]).map(c=>`<option value="${esc(c.id)}">${esc([c.so_clients?.name,c.event_name,dateBR(c.event_date)].filter(Boolean).join(" · "))}</option>`).join("");
+  openCrudDialog({
+   title:"Nova parcela / cobrança",
+   fieldsHtml:`<label class="full">Contrato<select name="contract_id">${opts}</select></label>
+    <label class="full">Descrição<input name="description" required maxlength="200" placeholder="Ex.: Parcela adicional"></label>
+    <label>Valor (R$)<input type="number" inputmode="decimal" step="0.01" min="0.01" name="amount" required></label>
+    <label>Vencimento<input type="date" name="due_date" required value="${esc(saoPauloDay.format(new Date()))}"></label>`,
+   submitLabel:"Criar parcela",
+   onSubmit:async f=>{
+    await createReceivableWithAudit({
+     client:sb,audit,
+     input:{contractId:f.get("contract_id"),description:f.get("description"),amount:f.get("amount"),dueDate:f.get("due_date")}
+    });
+    toast("Parcela criada.");
+    await render();
+   }
+  });
+ };
+ document.querySelectorAll("[data-delete-parcel]").forEach(b=>b.onclick=async()=>{
+  const rid=b.dataset.deleteParcel;
+  if(!confirm("Excluir esta parcela? Se houver pagamentos manuais vinculados, eles também serão removidos."))return;
+  b.disabled=true;
+  try{
+   await deleteReceivableWithAudit({client:sb,audit,receivableId:rid});
+   toast("Parcela excluída.");
+   await render();
+  }catch(err){b.disabled=false;toast(err?.message||String(err))}
+ });
+
+ document.querySelectorAll("[data-delete-payment]").forEach(b=>b.onclick=()=>{
+  const pay=(window.__solarPayments||[]).find(x=>String(x.id)===String(b.dataset.deletePayment));
+  if(!pay)return toast("Pagamento não encontrado");
+  openCrudDialog({
+   title:"Estornar / excluir pagamento",
+   subtitle:`${money(pay.amount)} · ${pay.so_receivables?.so_contracts?.so_clients?.name||""}`,
+   fieldsHtml:`<label class="full">Motivo do estorno/exclusão<input name="reason" required value="Correção de lançamento"></label>`,
+   submitLabel:"Confirmar estorno",
+   danger:true,
+   onSubmit:async f=>{
+    await reverseOrDeletePaymentWithAudit({client:sb,audit,paymentId:pay.id,reason:f.get("reason")});
+    toast("Pagamento estornado.");
+    await render();
+   }
+  });
+ });
+
+ if($("#newLegacyEvent"))$("#newLegacyEvent").onclick=()=>{
+  openCrudDialog({
+   title:"Novo compromisso na planilha",
+   fieldsHtml:`<label>Data<input type="date" name="event_date" required value="${esc(saoPauloDay.format(new Date()))}"></label>
+    <label>Aba / origem<input name="source_sheet" value="Manual"></label>
+    <label class="full">Descrição<textarea name="description" required></textarea></label>`,
+   submitLabel:"Salvar compromisso",
+   onSubmit:async f=>{
+    const values={event_date:String(f.get("event_date")||""),description:String(f.get("description")||"").trim(),source_sheet:String(f.get("source_sheet")||"Manual").trim()||"Manual"};
+    if(!values.event_date||!values.description)throw Error("Informe data e descrição.");
+    const {data,error}=await sb.from("so_legacy_events").insert(values).select().single();
+    if(error)throw Error(error.message);
+    await audit("create","legacy_event",data.id,values).catch(console.warn);
+    toast("Compromisso adicionado.");
+    await render();
+   }
+  });
+ };
+ document.querySelectorAll("[data-edit-legacy-event]").forEach(b=>b.onclick=()=>{
+  const ev=(window.__solarLegacyEvents||[]).find(x=>String(x.id)===String(b.dataset.editLegacyEvent));
+  if(!ev)return toast("Compromisso não encontrado");
+  openCrudDialog({
+   title:"Editar compromisso da planilha",
+   fieldsHtml:`<label>Data<input type="date" name="event_date" required value="${esc(String(ev.event_date||"").slice(0,10))}"></label>
+    <label>Aba / origem<input name="source_sheet" value="${esc(ev.source_sheet||"")}"></label>
+    <label class="full">Descrição<textarea name="description" required>${esc(ev.description||"")}</textarea></label>`,
+   onSubmit:async f=>{
+    const values={event_date:String(f.get("event_date")||""),source_sheet:String(f.get("source_sheet")||"").trim()||null,description:String(f.get("description")||"").trim()};
+    if(!values.event_date||!values.description)throw Error("Informe data e descrição.");
+    await updateEntityWithAudit({client:sb,audit,table:"so_legacy_events",entity:"legacy_event",id:ev.id,values,previous:{event_date:ev.event_date,description:ev.description,source_sheet:ev.source_sheet}});
+    toast("Compromisso atualizado.");
+    await render();
+   }
+  });
+ });
+ document.querySelectorAll("[data-delete-legacy-event]").forEach(b=>b.onclick=async()=>{
+  const ev=(window.__solarLegacyEvents||[]).find(x=>String(x.id)===String(b.dataset.deleteLegacyEvent));
+  if(!ev)return toast("Compromisso não encontrado");
+  if(!confirm(`Excluir o compromisso "${ev.description}" (${dateBR(ev.event_date)})?`))return;
+  b.disabled=true;
+  try{
+   await deleteEntityWithAudit({client:sb,audit,table:"so_legacy_events",entity:"legacy_event",id:ev.id,snapshot:{event_date:ev.event_date,description:ev.description}});
+   toast("Compromisso excluído.");
+   await render();
+  }catch(err){b.disabled=false;toast(err?.message||String(err))}
+ });
+ document.querySelectorAll("[data-edit-legacy-note]").forEach(b=>b.onclick=()=>{
+  const note=(window.__solarLegacyNotes||[]).find(x=>String(x.id)===String(b.dataset.editLegacyNote));
+  if(!note)return toast("Anotação não encontrada");
+  openCrudDialog({
+   title:"Editar anotação da planilha",
+   fieldsHtml:`<label class="full">Aba / origem<input name="source_sheet" value="${esc(note.source_sheet||"")}"></label>
+    <label class="full">Anotação<textarea name="note_text" required>${esc(note.note_text||"")}</textarea></label>`,
+   onSubmit:async f=>{
+    const values={source_sheet:String(f.get("source_sheet")||"").trim()||null,note_text:String(f.get("note_text")||"").trim()};
+    if(!values.note_text)throw Error("Informe o texto da anotação.");
+    await updateEntityWithAudit({client:sb,audit,table:"so_legacy_notes",entity:"legacy_note",id:note.id,values,previous:{note_text:note.note_text,source_sheet:note.source_sheet}});
+    toast("Anotação atualizada.");
+    await render();
+   }
+  });
+ });
+ document.querySelectorAll("[data-delete-legacy-note]").forEach(b=>b.onclick=async()=>{
+  const note=(window.__solarLegacyNotes||[]).find(x=>String(x.id)===String(b.dataset.deleteLegacyNote));
+  if(!note)return toast("Anotação não encontrada");
+  if(!confirm("Excluir esta anotação da planilha?"))return;
+  b.disabled=true;
+  try{
+   await deleteEntityWithAudit({client:sb,audit,table:"so_legacy_notes",entity:"legacy_note",id:note.id,snapshot:{note_text:note.note_text}});
+   toast("Anotação excluída.");
+   await render();
+  }catch(err){b.disabled=false;toast(err?.message||String(err))}
+ });
+
  document.querySelectorAll("[data-doc]").forEach(b=>b.onclick=()=>showDoc(b.dataset.doc,false));document.querySelectorAll("[data-manual]").forEach(b=>b.onclick=()=>showDoc(b.dataset.manual,true));document.querySelectorAll("[data-pix]").forEach(b=>b.onclick=()=>openPix(b.dataset.pix));document.querySelectorAll("[data-print-charge]").forEach(b=>b.onclick=()=>printCharge(b.dataset.printCharge));document.querySelectorAll("[data-payment-plan]").forEach(b=>b.onclick=()=>printPaymentPlan(b.dataset.paymentPlan));document.querySelectorAll("[data-receipt]").forEach(b=>b.onclick=()=>printReceipt(b.dataset.receipt));
  document.querySelectorAll("[data-payment-edit]").forEach(b=>b.onclick=()=>openPix(b.dataset.receivable,b.dataset.paymentEdit));
  document.querySelectorAll("[data-edit-parcel]").forEach(b=>b.onclick=()=>{if(canRecordPayment())openEditParcelModal($("#parcelModal"),b.dataset.editParcel,{client:sb,audit,esc,money,toast,refresh:render})});
  const expenses=$(".expense-page");
- if(expenses)bindExpenses(expenses,{client:sb,audit,notify:toast,refresh:render});
+ if(expenses)bindExpenses(expenses,{client:sb,audit,notify:toast,refresh:render,records:window.__solarExpenses||[]});
  document.querySelectorAll("[data-nf-edit]").forEach(b=>b.onclick=()=>{
   const n=(window.__solarNfse||[]).find(x=>String(x.id)===String(b.dataset.nfEdit));if(!n)return toast("NFS-e não encontrada");
   $("#nfForm").innerHTML=nfDraftForm(n);$("#nfForm").scrollIntoView({behavior:"smooth",block:"start"});
@@ -1103,12 +1437,24 @@ function bindPage(){
  });
  document.querySelectorAll("[data-nf-issue]").forEach(b=>b.onclick=()=>{
   const n=(window.__solarNfse||[]).find(x=>String(x.id)===String(b.dataset.nfIssue));if(!n)return toast("NFS-e não encontrada");
+  const wasIssued=n.status==="issued";
   $("#nfForm").innerHTML=nfIssueForm(n);$("#nfForm").scrollIntoView({behavior:"smooth",block:"start"});$("#nfCancel").onclick=()=>$("#nfForm").innerHTML="";
   $("#nfIssueForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),id=f.get("id"),key=String(f.get("access_key")||"").replace(/\D/g,""),num=String(f.get("nfse_number")||"").trim();
    if(key&&key.length!==44)return toast("A chave de acesso nacional deve ter 44 dígitos");
    const o={status:"issued",nfse_number:num,access_key:key||null,number_key:key||num,issue_date:f.get("issue_date"),amount:Number(f.get("amount")||0),file_url:String(f.get("file_url")||"").trim()||null,notes:String(f.get("notes")||"").trim(),environment:"manual",last_error:null,updated_at:new Date().toISOString()};
-   const {error}=await sb.from("so_nfse").update(o).eq("id",id);if(error)return toast(error.message);await audit("issue","nfse",id,{nfse_number:num,has_access_key:!!key,amount:o.amount});toast("NFS-e registrada como emitida");render()
+   const {error}=await sb.from("so_nfse").update(o).eq("id",id);if(error)return toast(error.message);await audit(wasIssued?"update":"issue","nfse",id,{nfse_number:num,has_access_key:!!key,amount:o.amount});toast(wasIssued?"NFS-e atualizada":"NFS-e registrada como emitida");render()
   };
+ });
+ document.querySelectorAll("[data-nf-delete]").forEach(b=>b.onclick=async()=>{
+  const n=(window.__solarNfse||[]).find(x=>String(x.id)===String(b.dataset.nfDelete));if(!n)return toast("NFS-e não encontrada");
+  const msg=n.status==="issued"?"Esta nota fiscal consta como EMITIDA. Tem certeza que deseja excluir este registro do sistema?":"Excluir este registro de NFS-e?";
+  if(!confirm(msg))return;
+  b.disabled=true;
+  try{
+   await deleteEntityWithAudit({client:sb,audit,table:"so_nfse",entity:"nfse",id:n.id,snapshot:{status:n.status,nfse_number:n.nfse_number,amount:n.amount,contract_id:n.contract_id}});
+   toast("Registro de NFS-e excluído.");
+   await render();
+  }catch(err){b.disabled=false;toast(err?.message||String(err))}
  });
  document.querySelectorAll("[data-nf-copy]").forEach(b=>b.onclick=async()=>{
   const n=(window.__solarNfse||[]).find(x=>String(x.id)===String(b.dataset.nfCopy));if(!n)return;
