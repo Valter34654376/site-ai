@@ -57,6 +57,9 @@ export async function saveParcelEdit({ client, audit, receivableId, input, forma
   if (activeLinks?.length) {
     throw new Error("Esta parcela possui link de pagamento online ativo. Resolva o link antes de editar.");
   }
+  if (rec.so_contracts?.status === "cancelled") {
+    throw new Error("Esta parcela pertence a um contrato cancelado e não pode ser editada.");
+  }
 
   const paidCents = (payments || []).reduce((sum, item) => sum + Math.round(Number(item.amount) * 100), 0);
   const validated = validateParcelEdit(input, paidCents, formatMoney);
@@ -150,6 +153,14 @@ export async function openEditParcelModal(dialog, receivableId, { client, audit,
 
   if (recErr || payErr || linkErr || !r) {
     dialog.innerHTML = `<h2 id="parcelEditTitle">${esc(recErr?.message || payErr?.message || linkErr?.message || "Parcela não encontrada.")}</h2>
+      <button type="button" class="btn gray" data-close-parcel>Fechar</button>`;
+    setCloseHandler();
+    return;
+  }
+
+  if (r.so_contracts?.status === "cancelled") {
+    dialog.innerHTML = `<h2 id="parcelEditTitle">Contrato cancelado</h2>
+      <p>Esta parcela pertence a um contrato cancelado e não pode ser editada.</p>
       <button type="button" class="btn gray" data-close-parcel>Fechar</button>`;
     setCloseHandler();
     return;

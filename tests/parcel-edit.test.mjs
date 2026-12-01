@@ -165,7 +165,7 @@ test("saveParcelEdit skips update when no fields changed", async () => {
   assert.equal(auditCalls, 0);
 });
 
-test("saveParcelEdit blocks online-protected and cancelled receivables", async () => {
+test("saveParcelEdit protects online-linked and cancelled-contract receivables while updating installment status", async () => {
   const base = {
     id: "rec-4",
     contract_id: "ctr-1",
@@ -205,6 +205,24 @@ test("saveParcelEdit blocks online-protected and cancelled receivables", async (
   });
   assert.equal(reactivated.status, "pending");
   assert.equal(reactivateClient.updates[0].values.status, "pending");
+
+  const cancelledContractClient = createFakeClient({
+    receivable: {
+      ...base,
+      id: "rec-6",
+      so_contracts: { status: "cancelled" },
+    },
+  });
+  await assert.rejects(
+    () => saveParcelEdit({
+      client: cancelledContractClient.client,
+      audit: async () => {},
+      receivableId: "rec-6",
+      input: { description: "X", amount: "300", dueDate: "2025-09-20", status: "active" },
+    }),
+    /contrato cancelado/,
+  );
+  assert.equal(cancelledContractClient.updates.length, 0);
 
   const cancelClient = createFakeClient({ receivable: { ...base } });
   const cancelled = await saveParcelEdit({
