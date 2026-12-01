@@ -59,7 +59,7 @@ table input,table select{min-width:180px}
 </style>
 <link rel="stylesheet" href="/dashboard.css">
 <link rel="stylesheet" href="/payments-online.css">
-<link rel="stylesheet" href="/expenses.css">
+<link rel="stylesheet" href="/expenses.css?v=3">
 <link rel="stylesheet" href="/panel-appearance.css?v=2">
 </head>
 <body><div id="app"></div>
@@ -68,8 +68,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0";
 import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 import { loadDashboard, renderDashboard, bindDashboard, readRows } from "./dashboard.js";
 import { bindPaymentSetup, openOnlinePayment, paymentRequest, renderPaymentSetup } from "./payments-online.js";
-import { bindExpenses, renderExpenses } from "./expenses.js";
-import { openEditParcelModal } from "./parcel-edit.js";
+import { bindExpenses, renderExpenses } from "./expenses.js?v=3";
+import { openEditParcelModal } from "./parcel-edit.js?v=3";
 import {
  createReceivableWithAudit,
  deleteClientWithAudit,
@@ -78,7 +78,7 @@ import {
  deleteReceivableWithAudit,
  reverseOrDeletePaymentWithAudit,
  updateEntityWithAudit
-} from "./crud-helpers.js";
+} from "./crud-helpers.js?v=3";
 
 const SUPABASE_URL="https://bdfojankowlfuezdhdjl.supabase.co";
 const SUPABASE_KEY="sb_publishable_mHNwZ6rrplQy9P-0o3wfnQ_iRC_AvYY";
@@ -179,7 +179,7 @@ function openCrudDialog({title,subtitle="",fieldsHtml,submitLabel="Salvar altera
   try{
    await onSubmit(new FormData(form),dialog);
    dialog.oncancel=null;
-   dialog.close();
+   if(dialog.open&&dialog.isConnected)dialog.close();
   }catch(err){
    errorBox.textContent=err?.message||String(err);
    errorBox.hidden=false;
@@ -810,6 +810,7 @@ async function receber(){
   const cancelled=item.status==="cancelled"||item.so_contracts?.status==="cancelled";
   const balance=Math.max(0,total-paid);
   const late=balance>0&&!cancelled&&!!item.due_date&&item.due_date<today;
+  const cancelledContract=item.so_contracts?.status==="cancelled";
   if(cancelled)group.cancelledCount++;
   else group.outstanding+=balance;
   if(late)group.overdue++;
@@ -821,7 +822,7 @@ async function receber(){
   const actions=[
    canRecordPayment()&&(online||eligible)?'<button type="button" class="btn small" data-online-payment="'+id+'">'+(online?"Ver link":"Link de pagamento")+'</button>':"",
    canRecordPayment()&&!online&&!cancelled?'<button type="button" class="btn small'+(eligible?' gray':'')+'" data-pix="'+id+'">'+(full?"Ver pagamento":"Cobrar / confirmar")+'</button>':"",
-   canRecordPayment()&&!online?'<button type="button" class="btn small gray" data-edit-parcel="'+id+'">Editar parcela</button>':"",
+   canRecordPayment()&&!online&&!cancelledContract?'<button type="button" class="btn small gray" data-edit-parcel="'+id+'">Editar parcela</button>':"",
    canRecordPayment()&&!online?'<button type="button" class="btn small danger" data-delete-parcel="'+id+'">Excluir</button>':"",
    !online?'<button type="button" class="btn small gray" data-print-charge="'+id+'">Imprimir cobrança</button>':""
   ].join("");
