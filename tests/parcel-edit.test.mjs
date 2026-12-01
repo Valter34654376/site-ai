@@ -60,7 +60,7 @@ test("computeReceivableStatus derives pending, partial, and paid from cents", ()
 test("validateParcelEdit validates description, calendar date, amount precision, and paid floor", () => {
   assert.deepEqual(
     validateParcelEdit({ description: " Parcela 1/6 ", amount: "1183.34", dueDate: "2026-02-15" }, 0),
-    { ok: true, description: "Parcela 1/6", dueDate: "2026-02-15", amountCents: 118334, amount: 1183.34 },
+    { ok: true, description: "Parcela 1/6", dueDate: "2026-02-15", amountCents: 118334, amount: 1183.34, mode: "active" },
   );
   assert.equal(validateParcelEdit({ description: "   ", amount: "100", dueDate: "2026-02-15" }, 0).ok, false);
   assert.equal(validateParcelEdit({ description: "Parcela", amount: "100", dueDate: "2026-02-30" }, 0).ok, false);
@@ -191,16 +191,28 @@ test("saveParcelEdit blocks online-protected and cancelled receivables", async (
     /link de pagamento online/,
   );
 
-  const cancelledClient = createFakeClient({
-    receivable: { ...base, status: "cancelled" },
+  const cancelledBase = {
+    ...base,
+    id: "rec-5",
+    status: "cancelled",
+  };
+  const reactivateClient = createFakeClient({ receivable: { ...cancelledBase } });
+  const reactivated = await saveParcelEdit({
+    client: reactivateClient.client,
+    audit: async () => {},
+    receivableId: "rec-5",
+    input: { description: "Reativada", amount: "300", dueDate: "2025-09-20", status: "active" },
   });
-  await assert.rejects(
-    () => saveParcelEdit({
-      client: cancelledClient.client,
-      audit: async () => {},
-      receivableId: "rec-4",
-      input: { description: "X", amount: "300", dueDate: "2025-09-20" },
-    }),
-    /cancelada/,
-  );
+  assert.equal(reactivated.status, "pending");
+  assert.equal(reactivateClient.updates[0].values.status, "pending");
+
+  const cancelClient = createFakeClient({ receivable: { ...base } });
+  const cancelled = await saveParcelEdit({
+    client: cancelClient.client,
+    audit: async () => {},
+    receivableId: "rec-4",
+    input: { description: "Cancelada", amount: "250", dueDate: "2025-09-15", status: "cancelled" },
+  });
+  assert.equal(cancelled.status, "cancelled");
+  assert.equal(cancelClient.updates[0].values.status, "cancelled");
 });

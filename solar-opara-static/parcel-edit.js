@@ -11,7 +11,7 @@ function isValidIsoDate(value) {
   return parsed.toISOString().slice(0, 10) === value;
 }
 
-export function validateParcelEdit({ description, amount, dueDate }, paidCents, formatMoney = v => `R$ ${Number(v).toFixed(2)}`) {
+export function validateParcelEdit({ description, amount, dueDate, status }, paidCents, formatMoney = v => `R$ ${Number(v).toFixed(2)}`) {
   const cleanDescription = String(description ?? "").trim();
   if (!cleanDescription) return { ok: false, error: "Informe a descrição da parcela." };
   if (cleanDescription.length > 200) return { ok: false, error: "A descrição deve ter no máximo 200 caracteres." };
@@ -32,12 +32,15 @@ export function validateParcelEdit({ description, amount, dueDate }, paidCents, 
     };
   }
 
+  const mode = status === "cancelled" ? "cancelled" : "active";
+
   return {
     ok: true,
     description: cleanDescription,
     dueDate: cleanDate,
     amountCents,
     amount: amountCents / 100,
+    mode,
   };
 }
 
@@ -54,23 +57,24 @@ export async function saveParcelEdit({ client, audit, receivableId, input, forma
   if (activeLinks?.length) {
     throw new Error("Esta parcela possui link de pagamento online ativo. Resolva o link antes de editar.");
   }
-  if (rec.status === "cancelled" || rec.so_contracts?.status === "cancelled") {
-    throw new Error("Esta parcela está cancelada e não pode ser editada.");
-  }
 
   const paidCents = (payments || []).reduce((sum, item) => sum + Math.round(Number(item.amount) * 100), 0);
   const validated = validateParcelEdit(input, paidCents, formatMoney);
   if (!validated.ok) throw new Error(validated.error);
 
+  const status = validated.mode === "cancelled"
+    ? "cancelled"
+    : computeReceivableStatus(validated.amountCents, paidCents);
+
   const prevCents = Math.round(Number(rec.amount) * 100);
   const unchanged =
     validated.description === String(rec.description ?? "").trim() &&
     validated.dueDate === String(rec.due_date ?? "") &&
-    validated.amountCents === prevCents;
+    validated.amountCents === prevCents &&
+    status === rec.status;
 
   if (unchanged) return { ok: true, unchanged: true };
 
-  const status = computeReceivableStatus(validated.amountCents, paidCents);
   const { error: updateError } = await client
     .from("so_receivables")
     .update({
@@ -151,17 +155,10 @@ export async function openEditParcelModal(dialog, receivableId, { client, audit,
     return;
   }
 
-  if (r.status === "cancelled" || r.so_contracts?.status === "cancelled") {
-    dialog.innerHTML = `<h2 id="parcelEditTitle">Parcela cancelada</h2>
-      <p>Esta parcela está cancelada e não pode ser editada.</p>
-      <button type="button" class="btn gray" data-close-parcel>Fechar</button>`;
-    setCloseHandler();
-    return;
-  }
-
   const paidCents = (p || []).reduce((sum, item) => sum + Math.round(Number(item.amount) * 100), 0);
   const minAmount = Math.max(1, paidCents) / 100;
   const kindLabel = r.is_entry ? "Entrada do contrato" : "Parcela do contrato";
+  const isCancelled = r.status === "cancelled";
 
   dialog.innerHTML = `<h2 id="parcelEditTitle">Editar parcela</h2>
     <p><b>Cliente:</b> ${esc(r.so_contracts?.so_clients?.name || "—")}</p>
@@ -171,6 +168,10 @@ export async function openEditParcelModal(dialog, receivableId, { client, audit,
       <label class="full">Descrição<input name="description" maxlength="200" required value="${esc(r.description || "")}"></label>
       <label>Valor (R$)<input type="number" inputmode="decimal" step="0.01" min="${minAmount.toFixed(2)}" name="amount" required value="${Number(r.amount || 0).toFixed(2)}"></label>
       <label>Vencimento<input type="date" name="due_date" required value="${esc(r.due_date || "")}"></label>
+      <label class="full">Situação da parcela<select name="status">
+        <option value="active"${!isCancelled ? " selected" : ""}>Ativa (status calculado pelos recebimentos)</option>
+        <option value="cancelled"${isCancelled ? " selected" : ""}>Cancelada</option>
+      </select></label>
       <p class="full" role="alert" id="parcelError" hidden></p>
       <div class="full row">
         <button class="btn" type="submit">Salvar alterações</button>
@@ -196,6 +197,7 @@ export async function openEditParcelModal(dialog, receivableId, { client, audit,
       description: String(formData.get("description") || ""),
       amount: String(formData.get("amount") || ""),
       dueDate: String(formData.get("due_date") || ""),
+      status: String(formData.get("status") || "active"),
     };
 
     const previewCheck = validateParcelEdit(input, paidCents, money);
