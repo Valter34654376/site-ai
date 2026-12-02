@@ -125,8 +125,9 @@ export function bindExpenses(page, { client, audit, notify, refresh, records = [
       if (!confirm(`Excluir a despesa "${record.description || "Despesa"}"?`)) return;
       button.disabled = true;
       try {
-        const { error } = await client.from("so_expenses").delete().eq("id", record.id);
+        const { data: deleted, error } = await client.from("so_expenses").delete().eq("id", record.id).select("id");
         if (error) throw error;
+        if (!deleted?.length) throw new Error("Não foi possível excluir a despesa (verifique a permissão no banco).");
         await audit("delete", "expense", record.id, {
           description: record.description,
           category: record.category || null,

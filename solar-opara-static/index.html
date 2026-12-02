@@ -59,8 +59,8 @@ table input,table select{min-width:180px}
 </style>
 <link rel="stylesheet" href="/dashboard.css">
 <link rel="stylesheet" href="/payments-online.css">
-<link rel="stylesheet" href="/expenses.css?v=3">
-<link rel="stylesheet" href="/panel-appearance.css?v=2">
+<link rel="stylesheet" href="/expenses.css?v=4">
+<link rel="stylesheet" href="/panel-appearance.css?v=4">
 </head>
 <body><div id="app"></div>
 <script type="module">
@@ -68,8 +68,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0";
 import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 import { loadDashboard, renderDashboard, bindDashboard, readRows } from "./dashboard.js";
 import { bindPaymentSetup, openOnlinePayment, paymentRequest, renderPaymentSetup } from "./payments-online.js";
-import { bindExpenses, renderExpenses } from "./expenses.js?v=3";
-import { openEditParcelModal } from "./parcel-edit.js?v=3";
+import { bindExpenses, renderExpenses } from "./expenses.js?v=4";
+import { openEditParcelModal } from "./parcel-edit.js?v=4";
 import {
  createReceivableWithAudit,
  deleteClientWithAudit,
@@ -78,7 +78,7 @@ import {
  deleteReceivableWithAudit,
  reverseOrDeletePaymentWithAudit,
  updateEntityWithAudit
-} from "./crud-helpers.js?v=3";
+} from "./crud-helpers.js?v=4";
 
 const SUPABASE_URL="https://bdfojankowlfuezdhdjl.supabase.co";
 const SUPABASE_KEY="sb_publishable_mHNwZ6rrplQy9P-0o3wfnQ_iRC_AvYY";
@@ -260,11 +260,12 @@ async function finishGoogleLogin(){
  history.replaceState({},document.title,location.pathname);
  return true;
 }
+const loginArtHtml='<section class="login-art"><h2>Gestão simples para momentos importantes.</h2><p>Clientes, agenda, contratos, financeiro, Pix, documentos e NFS-e organizados em um único lugar.</p></section>';
 async function loginView(){
  const googleResult=await finishGoogleLogin();
  if(googleResult===true)return render();
  const denied=typeof googleResult==="string"?`<div class="warnbox" style="margin:14px 0">${esc(googleResult)}</div>`:"";
- setApp(`<div class="login-page panel-signin"><main class="login"><div class="card"><div class="login-logo"><img src="/favicon.svg" alt=""><div><strong>Solar Opará</strong><div class="muted">Gestão de Eventos</div></div></div><h1>Bem-vindo de volta</h1><p class="muted">Entre com uma conta Google autorizada.</p>${denied}<button type="button" class="btn" id="googleLoginBtn">Continuar com Google</button></div></main></div>`);
+ setApp(`<div class="login-page panel-signin">${loginArtHtml}<main class="login"><div class="card"><div class="login-logo"><img src="/favicon.svg" alt=""><div><strong>Solar Opará</strong><div class="muted">Gestão de Eventos</div></div></div><h1>Bem-vindo de volta</h1><p class="muted">Entre com uma conta Google autorizada pelo administrador.</p>${denied}<button type="button" class="btn" id="googleLoginBtn">Continuar com Google</button></div></main></div>`);
  $("#googleLoginBtn").onclick=async()=>{
    const b=$("#googleLoginBtn"); b.disabled=true; b.textContent="Abrindo Google...";
    const {error}=await googleClient.auth.signInWithOAuth({
@@ -279,7 +280,7 @@ async function load(){
  const {data,error}=await rpcWithRetry(publicClient,"so_local_session",{p_token:sessionToken},3);
  if(error){
    console.error("Falha temporária ao validar sessão",error);
-   setApp('<div class="login-page panel-signin"><main class="login"><div class="card"><h1>Reconectando…</h1><p class="muted">O serviço está demorando para responder. Sua sessão foi preservada.</p><button type="button" class="btn" onclick="location.reload()">Tentar novamente</button></div></main></div>');
+   setApp(`<div class="login-page panel-signin">${loginArtHtml}<main class="login"><div class="card"><h1>Reconectando…</h1><p class="muted">O serviço está demorando para responder. Sua sessão foi preservada.</p><button type="button" class="btn" onclick="location.reload()">Tentar novamente</button></div></main></div>`);
    return;
  }
  if(!data?.ok){
@@ -321,12 +322,13 @@ async function render(){
  }
 }
 async function clientes(){
- const {data}=await sb.from("so_clients").select("*").order("created_at",{ascending:false});
+ const {data,error}=await sb.from("so_clients").select("*").order("created_at",{ascending:false});
+ if(error)return `<div class="top"><h1>Clientes</h1></div><div class="warnbox">${esc(error.message)}</div>`;
  window.__solarClients=data||[];
  const write=canRecordPayment();
- return `<div class=top><h1>Clientes</h1>${write?'<button class=btn id="newClient">+ Novo cliente</button>':""}</div><div id="clientForm"></div><table><tr><th>Nome</th><th>CPF/CNPJ</th><th>Telefone</th><th>E-mail</th><th>Ações</th></tr>${(data||[]).map(x=>`<tr><td><b>${esc(x.name)}</b>${x.address?`<br><small class="muted">${esc(x.address)}</small>`:""}</td><td>${esc(x.document)}</td><td>${esc(x.phone)}</td><td>${esc(x.email)}</td><td><div class="row">${write?`<button type="button" class="btn small gray" data-edit-client="${esc(x.id)}">Editar</button><button type="button" class="btn small danger" data-delete-client="${esc(x.id)}">Excluir</button>`:""}<a class="btn small gray" href="mailto:${encodeURIComponent(x.email||"")}?subject=${encodeURIComponent("Solar Opará")}" target="_blank">E-mail</a></div></td></tr>`).join("")}</table>`;
+ return `<div class="top"><h1>Clientes</h1>${write?'<button type="button" class="btn" id="newClient">+ Novo cliente</button>':""}</div><div id="clientForm"></div>${(data||[]).length?`<div class="table-wrap"><table><thead><tr><th>Nome</th><th>CPF/CNPJ</th><th>Telefone</th><th>E-mail</th><th>Ações</th></tr></thead><tbody>${(data||[]).map(x=>`<tr><td><b>${esc(x.name)}</b>${x.address?`<br><small class="muted">${esc(x.address)}</small>`:""}</td><td>${esc(x.document)}</td><td>${esc(x.phone)}</td><td>${esc(x.email)}</td><td><div class="row">${write?`<button type="button" class="btn small gray" data-edit-client="${esc(x.id)}">Editar</button><button type="button" class="btn small danger" data-delete-client="${esc(x.id)}">Excluir</button>`:""}${x.email?`<a class="btn small gray" href="mailto:${encodeURIComponent(x.email)}?subject=${encodeURIComponent("Solar Opará")}" target="_blank">E-mail</a>`:""}</div></td></tr>`).join("")}</tbody></table></div>`:'<div class="empty">Nenhum cliente cadastrado.</div>'}`;
 }
-function clientForm(){return `<div class=card><form id=cf class=form><label>Nome/Razão social<input name=name required></label><label>CPF/CNPJ<input name=document></label><label>Telefone<input name=phone></label><label>E-mail<input type=email name=email></label><label class=full>Endereço<input name=address></label><label class=full>Observações<textarea name=notes></textarea></label><div class=full><button class=btn>Salvar</button></div></form></div>`}
+function clientForm(){return `<div class="card"><div class="top"><div><h2>Novo cliente</h2></div><button type="button" class="btn gray" data-cancel-client>Cancelar</button></div><form id="cf" class="form"><label>Nome/Razão social<input name="name" required></label><label>CPF/CNPJ<input name="document"></label><label>Telefone<input name="phone"></label><label>E-mail<input type="email" name="email"></label><label class="full">Endereço<input name="address"></label><label class="full">Observações<textarea name="notes"></textarea></label><div class="full row"><button type="submit" class="btn">Salvar cliente</button><button type="button" class="btn gray" data-cancel-client>Cancelar</button></div></form></div>`}
 async function ensureAgendaXLSX(){
  if(window.XLSX)return window.XLSX;
  await new Promise((ok,no)=>{const x=document.createElement("script");x.src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";x.onload=ok;x.onerror=()=>no(new Error("Não foi possível carregar o leitor de Excel"));document.head.appendChild(x)});
@@ -353,14 +355,14 @@ async function planilha(){
  return `<div class="top"><div><h1>Planilha importada</h1><p class="muted">${count(events.length,"compromisso","compromissos")} · ${count(notes.length,"anotação","anotações")}</p></div>
   <div class="row">${write?'<button type="button" class="btn" id="newLegacyEvent">+ Novo compromisso</button><button type="button" class="btn gray" id="newLegacyNote">+ Nova anotação</button>':""}<button type="button" class="btn gray" data-route="receber">Ver cobranças</button></div></div>
   <div class="card"><label>Pesquisar na planilha<input type="search" id="legacySearch" placeholder="Evento, valor ou data"></label><p class="muted" role="status" id="legacySearchStatus"></p></div>
-  <section class="card" aria-labelledby="legacyEventsTitle"><h2 id="legacyEventsTitle">Compromissos</h2>${events.length?`<table><thead><tr><th scope="col">Data do evento</th><th scope="col">Descrição original</th><th scope="col">Aba</th><th scope="col">Contratos vigentes na data</th>${write?'<th scope="col">Ações</th>':""}</tr></thead>
+  <section class="card" aria-labelledby="legacyEventsTitle"><h2 id="legacyEventsTitle">Compromissos</h2>${events.length?`<div class="table-scroll"><table><thead><tr><th scope="col">Data do evento</th><th scope="col">Descrição original</th><th scope="col">Aba</th><th scope="col">Contratos vigentes na data</th>${write?'<th scope="col">Ações</th>':""}</tr></thead>
   <tbody>${events.map(row=>{
    const sameDate=contractsByDate.get(row.event_date);
    const reference=sameDate?`<span class="badge">Conferir correspondência</span>${sameDate.map(title=>`<div>${esc(title)}</div>`).join("")}`:"—";
    return `<tr data-legacy-row><td>${dateBR(row.event_date)}</td><td>${esc(row.description)}</td><td>${esc(row.source_sheet||"Planilha")}</td><td>${reference}</td>${write?`<td><div class="row"><button type="button" class="btn small gray" data-edit-legacy-event="${esc(row.id)}">Editar</button><button type="button" class="btn small danger" data-delete-legacy-event="${esc(row.id)}">Excluir</button></div></td>`:""}</tr>`;
-  }).join("")}</tbody></table>`:'<p class="muted">Nenhum compromisso importado.</p>'}</section>
-  <section class="card" aria-labelledby="legacyNotesTitle"><h2 id="legacyNotesTitle">Anotações originais</h2>${notes.length?`<table><thead><tr><th scope="col">Anotação</th><th scope="col">Aba</th>${write?'<th scope="col">Ações</th>':""}</tr></thead>
-  <tbody>${notes.map(row=>`<tr data-legacy-row><td>${esc(row.note_text)}</td><td>${esc(row.source_sheet||"Planilha")}</td>${write?`<td><div class="row"><button type="button" class="btn small gray" data-edit-legacy-note="${esc(row.id)}">Editar</button><button type="button" class="btn small danger" data-delete-legacy-note="${esc(row.id)}">Excluir</button></div></td>`:""}</tr>`).join("")}</tbody></table>`:'<p class="muted">Nenhuma anotação importada.</p>'}</section>`;
+  }).join("")}</tbody></table></div>`:'<p class="muted">Nenhum compromisso importado.</p>'}</section>
+  <section class="card" aria-labelledby="legacyNotesTitle"><h2 id="legacyNotesTitle">Anotações originais</h2>${notes.length?`<div class="table-scroll"><table><thead><tr><th scope="col">Anotação</th><th scope="col">Aba</th>${write?'<th scope="col">Ações</th>':""}</tr></thead>
+  <tbody>${notes.map(row=>`<tr data-legacy-row><td>${esc(row.note_text)}</td><td>${esc(row.source_sheet||"Planilha")}</td>${write?`<td><div class="row"><button type="button" class="btn small gray" data-edit-legacy-note="${esc(row.id)}">Editar</button><button type="button" class="btn small danger" data-delete-legacy-note="${esc(row.id)}">Excluir</button></div></td>`:""}</tr>`).join("")}</tbody></table></div>`:'<p class="muted">Nenhuma anotação importada.</p>'}</section>`;
 }
 function agendaDate(v,X){
  if(v instanceof Date&&!isNaN(v))return v.toISOString().slice(0,10);
@@ -535,7 +537,7 @@ async function agenda(){
  <div id="agendaPdfPanel"></div>
  <div id="agendaImportPreview"></div>
  <div class="card"><h2 style="text-transform:capitalize">${ref.toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</h2><div class="calendar">${["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"].map(d=>`<div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#8b877f;padding:4px">${d}</div>`).join("")}${cells.map(d=>{if(!d)return '<div class="day" style="opacity:.35"></div>';let iso=`${y}-${String(m+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;let dayEvents=monthEvents.filter(x=>x.event_date===iso);return `<div class="day"><b>${d}</b>${dayEvents.map(x=>`<div class="evt ${x.origin==="legacy"?"imported":""}">${esc(x.label)}<br><span class="muted">${x.origin==="system"?esc(x.subtitle):originName[x.origin]+" · "+esc(x.subtitle)}</span></div>`).join("")}</div>`}).join("")}</div></div>
- <div class="card"><h2>Eventos do mês</h2>${monthEvents.length?`<table><tr><th>Data</th><th>Evento</th><th>Origem</th>${actions?'<th>Ações</th>':""}</tr>${monthEvents.map(x=>{
+ <div class="card"><h2>Eventos do mês</h2>${monthEvents.length?`<div class="table-scroll"><table><thead><tr><th>Data</th><th>Evento</th><th>Origem</th>${actions?'<th>Ações</th>':""}</tr></thead><tbody>${monthEvents.map(x=>{
   const importedRecord=reviewable&&x.origin==="legacy";
   const sameDate=importedRecord&&contractedDates.has(x.event_date);
   const note=importedRecord?`<br><small class="muted">${sameDate?"Há contrato na data. Confira a correspondência.":"Sem contrato nesta data"}</small>`:"";
@@ -545,7 +547,7 @@ async function agenda(){
    `${!sameDate?`<button type="button" class="btn small gray" data-route="contratos" data-open-form="newContract" data-contract-date="${esc(x.event_date)}">Novo contrato</button>`:""}<button type="button" class="btn small gray" data-edit-legacy-event="${esc(x.id)}">Editar</button><button type="button" class="btn small danger" data-delete-legacy-event="${esc(x.id)}">Excluir</button>`
   ):"";
   return `<tr><td>${dateBR(x.event_date)}</td><td><b>${esc(x.label)}</b><br><span class="muted">${esc(x.subtitle)}</span></td><td>${originName[x.origin]}${note}</td>${actions?`<td><div class="row">${actionButtons}</div></td>`:""}</tr>`;
- }).join("")}</table>`:'<div class="empty">Nenhum evento neste mês.</div>'}</div>`;
+ }).join("")}</tbody></table></div>`:'<div class="empty">Nenhum evento neste mês.</div>'}</div>`;
 }
 function bookingStatus(v){
  return ({new:["NOVA",""],approved:["APROVADA","paid"],rejected:["RECUSADA","late"],converted:["CONTRATO","paid"]})[v]||[String(v||"").toUpperCase(),""];
@@ -559,9 +561,9 @@ async function solicitacoes(){
  const fresh=rows.filter(x=>x.status==="new").length,approved=rows.filter(x=>x.status==="approved").length,converted=rows.filter(x=>x.status==="converted").length;
  return `<div class="top"><div><div class="page-kicker">Site público</div><h1>Solicitações de eventos</h1><p class="muted">Pedidos enviados pelo site. Aprovar reserva a data; criar contrato reaproveita os dados sem redigitação.</p></div></div>
  <div class="grid"><div class="card metric"><span>Novas</span><b>${fresh}</b><small>aguardando retorno</small></div><div class="card metric"><span>Aprovadas</span><b>${approved}</b><small>datas reservadas</small></div><div class="card metric"><span>Convertidas</span><b>${converted}</b><small>viraram contrato</small></div><div class="card metric"><span>Total</span><b>${rows.length}</b><small>solicitações recebidas</small></div></div>
- <div class="card"><div style="overflow:auto"><table><tr><th>Recebida</th><th>Data desejada</th><th>Cliente</th><th>Evento</th><th>Convidados</th><th>Status</th><th>Ações</th></tr>
+ <div class="card"><div class="table-scroll"><table><thead><tr><th>Recebida</th><th>Data desejada</th><th>Cliente</th><th>Evento</th><th>Convidados</th><th>Status</th><th>Ações</th></tr></thead><tbody>
  ${rows.map(x=>{const [label,cls]=bookingStatus(x.status),contact=[x.phone,x.email].filter(Boolean).join(" · ");return `<tr><td>${dtBR(x.created_at)}</td><td><b>${dateBR(x.event_date)}</b></td><td><b>${esc(x.name)}</b><br><span class="muted">${esc(contact)}</span>${x.message?`<br><small class="muted">${esc(x.message)}</small>`:""}</td><td>${esc(x.event_type)}</td><td>${x.guest_count??"—"}</td><td><span class="badge ${cls}">${label}</span></td><td><div class="row">${write?(x.status==="new"?`<button class="btn small" data-book-approve="${x.id}">Aprovar</button><button class="btn small gray" data-book-contract="${x.id}">Criar contrato</button><button class="btn small gray" data-book-reject="${x.id}">Recusar</button>`:x.status==="approved"?`<button class="btn small" data-book-contract="${x.id}">Criar contrato</button><button class="btn small gray" data-book-reject="${x.id}">Cancelar reserva</button>`:"")+`<button type="button" class="btn small gray" data-book-edit="${esc(x.id)}">Editar</button><button type="button" class="btn small danger" data-book-delete="${esc(x.id)}">Excluir</button>`:""}</div></td></tr>`}).join("")}
- </table></div></div>`;
+ </tbody></table></div></div>`;
 }
 async function bookingDateBusy(date){
  const {data,error}=await publicClient.from("so_public_busy_dates").select("event_date").eq("event_date",date).limit(1);
@@ -630,7 +632,7 @@ async function contratos(){
  const write=canRecordPayment();
  const stMap={active:["ATIVO","paid"],completed:["CONCLUÍDO","paid"],draft:["RASCUNHO",""],cancelled:["CANCELADO","late"]};
  const fromSite=window.__bookingPrefill?`<div class="warnbox" style="margin-bottom:12px"><b>Contrato iniciado a partir de uma solicitação do site.</b><br><span>Confira valores, horários e condições antes de salvar.</span></div>`:"";
- return `<div class=top><h1>Contratos</h1>${write?'<button class=btn id="newContract">+ Novo contrato</button>':""}</div>${fromSite}<div id=contractForm></div><table><tr><th>Evento</th><th>Cliente</th><th>Data</th><th>Situação</th><th>Total</th><th>Ações</th></tr>${(c||[]).map(x=>{const [stLabel,stCls]=stMap[x.status]||[String(x.status||"ATIVO").toUpperCase(),""];return `<tr><td>${esc(x.event_name)}</td><td>${esc(x.so_clients?.name)}</td><td>${dateBR(x.event_date)}</td><td><span class="badge ${stCls}">${stLabel}</span></td><td>${money(Number(x.rental_value)+Number(x.cleaning_fee)+Number(x.additional_value))}</td><td class=row>${write?`<button class="btn small gray" data-edit-contract="${x.id}">Editar</button><button class="btn small danger" data-delete-contract="${x.id}">Excluir</button>`:""}<button class="btn small" data-doc="${x.id}">Contrato</button><button class="btn small gray" data-manual="${x.id}">Manual</button><button class="btn small gray" data-payment-plan="${x.id}">Carnê</button></td></tr>`}).join("")}</table><template id=clientOpts>${(cl||[]).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</template>`;
+ return `<div class="top"><h1>Contratos</h1>${write?'<button type="button" class="btn" id="newContract">+ Novo contrato</button>':""}</div>${fromSite}<div id="contractForm"></div>${(c||[]).length?`<div class="table-wrap"><table><thead><tr><th>Evento</th><th>Cliente</th><th>Data</th><th>Situação</th><th>Total</th><th>Ações</th></tr></thead><tbody>${(c||[]).map(x=>{const [stLabel,stCls]=stMap[x.status]||[String(x.status||"ATIVO").toUpperCase(),""];return `<tr><td>${esc(x.event_name)}</td><td>${esc(x.so_clients?.name)}</td><td>${dateBR(x.event_date)}</td><td><span class="badge ${stCls}">${stLabel}</span></td><td>${money(Number(x.rental_value)+Number(x.cleaning_fee)+Number(x.additional_value))}</td><td><div class="row">${write?`<button type="button" class="btn small gray" data-edit-contract="${x.id}">Editar</button><button type="button" class="btn small danger" data-delete-contract="${x.id}">Excluir</button>`:""}<button type="button" class="btn small" data-doc="${x.id}">Contrato</button><button type="button" class="btn small gray" data-manual="${x.id}">Manual</button><button type="button" class="btn small gray" data-payment-plan="${x.id}">Carnê</button></div></td></tr>`}).join("")}</tbody></table></div>`:'<div class="empty">Nenhum contrato cadastrado.</div>'}<template id="clientOpts">${(cl||[]).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</template>`;
 }
 function contractDateTimeInput(v){
  if(!v)return "";
@@ -670,7 +672,7 @@ function contractForm(data=null,dueDate="",installments=1,entry=null){
  ${editing?`<label>Situação do contrato<select name=status>${[["active","Ativo"],["completed","Concluído"],["draft","Rascunho"],["cancelled","Cancelado"]].map(([val,lbl])=>`<option value="${val}"${(data?.status||"active")===val?" selected":""}>${lbl}</option>`).join("")}</select></label>`:""}
  <p class="muted full">Pix parcelado = cobranças Pix mensais independentes (não é crédito bancário). Boleto bancário: registro e controle das parcelas; emissão de boleto exige integração com o banco.</p>
  <label class=full>Observações<textarea name=observations>${v(data?.observations)}</textarea></label>
- <div class="full row"><button type=submit class=btn>${editing?"Salvar alterações":"Salvar contrato e gerar cobrança"}</button>${editing?'<button type=button class="btn gray" id="cancelContractEdit">Cancelar</button>':""}</div>
+ <div class="full row"><button type="submit" class="btn">${editing?"Salvar alterações":"Salvar contrato e gerar cobrança"}</button><button type="button" class="btn gray" id="cancelContractEdit">Cancelar</button></div>
  </form></div>`;
 }
 
@@ -757,8 +759,9 @@ async function saveContractForm(form){
   }
   result=rpcData;
   if(contractId&&nextStatus&&nextStatus!==(existing?.status||"active")){
-   const {error:stErr}=await sb.from("so_contracts").update({status:nextStatus}).eq("id",contractId);
+   const {data:stRows,error:stErr}=await sb.from("so_contracts").update({status:nextStatus}).eq("id",contractId).select("id");
    if(stErr)throw stErr;
+   if(!stRows?.length)throw new Error("Não foi possível atualizar a situação do contrato (verifique a permissão no banco).");
   }
   if(requestId){
    window.__bookingContractRequestId=null;
@@ -856,7 +859,7 @@ async function recebimentos(){
  const onlineReceipts=new Set((markers||[]).map(marker=>marker.payment_id));
  if(error)return `<h1>Recebimentos</h1><div class="warnbox">${esc(error.message)}</div>`;
  window.__solarPayments=data||[];
- return `<div class=top><h1>Pagamentos</h1><button class="btn gray" id=csvPay>Exportar CSV</button></div><table><tr><th>Data</th><th>Cliente</th><th>Evento</th><th>Valor</th><th>Forma</th><th>Referência</th><th></th></tr>${(data||[]).map(x=>{let cl=x.so_receivables?.so_contracts?.so_clients,ev=x.so_receivables?.so_contracts?.event_name,subj=`Solar Opará – Pagamento confirmado – ${ev||""}`,body=`Olá ${cl?.name||""},%0D%0A%0D%0AConfirmamos o recebimento de ${money(x.amount)} referente ao evento ${ev||""}.%0D%0AData: ${dtBR(x.paid_at)}.%0D%0AForma: ${x.method||"PIX"}.%0D%0A%0D%0AAtenciosamente,%0D%0ASolar Opará`;return `<tr><td>${dtBR(x.paid_at)}</td><td>${esc(cl?.name)}</td><td>${esc(ev)}</td><td>${money(x.amount)}</td><td>${esc(x.method||"PIX")}</td><td>${esc(x.reference)}</td><td><div class=row>${onlineReceipts.has(x.id)?'<span class="badge paid">Sicoob</span>':canRecordPayment()?'<button class="btn small" data-payment-edit="'+esc(x.id)+'" data-receivable="'+esc(x.receivable_id)+'">Editar</button><button class="btn small danger" data-delete-payment="'+esc(x.id)+'">Excluir</button>':""}<button class="btn small gray" data-receipt="${x.id}">Recibo</button><a class="btn small" target=_blank href="mailto:${encodeURIComponent(cl?.email||"")}?subject=${encodeURIComponent(subj)}&body=${body}">E-mail</a></div></td></tr>`}).join("")}</table><dialog id=pixModal aria-labelledby=paymentTitle></dialog>`;
+ return `<div class="top"><h1>Pagamentos</h1><button type="button" class="btn gray" id="csvPay">Exportar CSV</button></div>${(data||[]).length?`<div class="table-wrap"><table><thead><tr><th>Data</th><th>Cliente</th><th>Evento</th><th>Valor</th><th>Forma</th><th>Referência</th><th>Ações</th></tr></thead><tbody>${(data||[]).map(x=>{let cl=x.so_receivables?.so_contracts?.so_clients,ev=x.so_receivables?.so_contracts?.event_name,subj=`Solar Opará – Pagamento confirmado – ${ev||""}`,body=`Olá ${cl?.name||""},%0D%0A%0D%0AConfirmamos o recebimento de ${money(x.amount)} referente ao evento ${ev||""}.%0D%0AData: ${dtBR(x.paid_at)}.%0D%0AForma: ${x.method||"PIX"}.%0D%0A%0D%0AAtenciosamente,%0D%0ASolar Opará`;return `<tr><td>${dtBR(x.paid_at)}</td><td>${esc(cl?.name)}</td><td>${esc(ev)}</td><td>${money(x.amount)}</td><td>${esc(x.method||"PIX")}</td><td>${esc(x.reference)}</td><td><div class="row">${onlineReceipts.has(x.id)?'<span class="badge paid">Sicoob</span>':canRecordPayment()?'<button type="button" class="btn small" data-payment-edit="'+esc(x.id)+'" data-receivable="'+esc(x.receivable_id)+'">Editar</button><button type="button" class="btn small danger" data-delete-payment="'+esc(x.id)+'">Excluir</button>':""}<button type="button" class="btn small gray" data-receipt="${x.id}">Recibo</button>${cl?.email?`<a class="btn small" target="_blank" href="mailto:${encodeURIComponent(cl.email)}?subject=${encodeURIComponent(subj)}&body=${body}">E-mail</a>`:""}</div></td></tr>`}).join("")}</tbody></table></div>`:'<div class="empty">Nenhum pagamento registrado.</div>'}<dialog id="pixModal" aria-labelledby="paymentTitle"></dialog>`;
 }
 async function despesas(){
  const records=await readRows(sb,"so_expenses","id,expense_date,description,category,amount,notes").catch(()=>null);
@@ -949,8 +952,8 @@ async function nfse(){
  <div class="top"><div><div class="page-kicker">Fiscal</div><h1>Notas fiscais</h1><p class="muted">Prepare, registre e acompanhe as NFS-e do Solar Opará.</p></div>${write?'<button type="button" class="btn" id="newNfse">+ Nova NFS-e</button>':""}</div>
  <div class="warnbox nf-banner"><div><b>Emissão de NFS-e — Pirapora/MG</b><br><span>Prepare os dados aqui e conclua a emissão no portal oficial quando necessário.</span></div><div class="row"><a class="btn" target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/">Emitir NFS-e</a><a class="btn gray" target="_blank" rel="noopener" href="https://www.gov.br/pt-br/servicos/consultar-nota-fiscal-de-servico-eletronica">Consultar nota</a></div></div>
  <div class="nf-kpis"><div class="card"><span>Rascunhos</span><b>${draft}</b></div><div class="card"><span>Prontas</span><b>${ready}</b></div><div class="card"><span>Emitidas</span><b>${issued}</b></div><div class="card"><span>Valor emitido</span><b>${money(issuedValue)}</b></div></div>
- <div class="card"><h2>Notas fiscais</h2>${rows.length?`<div style="overflow:auto"><table><tr><th>Evento</th><th>Cliente</th><th>Data</th><th>Valor</th><th>Status</th><th>Número / chave</th><th>Ações</th></tr>
- ${rows.map(x=>{const c=x.so_contracts||{},cl=c.so_clients||{},amount=x.amount??nfContractTotal(c),competence=x.competence_date||c.event_date||"";return `<tr><td><b>${esc(c.event_name||"—")}</b></td><td>${esc(cl.name||"—")}<br><span class="muted">${esc(cl.document||"CPF/CNPJ não informado")}</span></td><td>${dateBR(competence)}</td><td>${money(amount)}</td><td><span class="badge ${nfStatusClass(x.status)}">${nfStatusLabel(x.status)}</span></td><td><span class="nf-num">${esc(x.nfse_number||x.number_key||"—")}</span>${x.access_key?`<br><span class="muted nf-num">${esc(x.access_key)}</span>`:""}</td><td><div class="nf-actions">${x.status!=="issued"?`${write?`<button class="btn small gray" data-nf-edit="${x.id}">Editar</button>`:""}<button class="btn small gray" data-nf-copy="${x.id}">Copiar</button><a class="btn small" target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/">Emitir</a>${write?`<button class="btn small" data-nf-issue="${x.id}">Registrar</button>`:""}`:`${write?`<button class="btn small gray" data-nf-issue="${x.id}">Editar</button>`:""}<a class="btn small gray" target="_blank" rel="noopener" href="https://www.gov.br/pt-br/servicos/consultar-nota-fiscal-de-servico-eletronica">Consultar</a>`}${write?`<button class="btn small danger" data-nf-delete="${x.id}">Excluir</button>`:""}</div></td></tr>`}).join("")}</table></div>`:'<div class="empty">Nenhuma NFS-e cadastrada.</div>'}</div>
+ <div class="card"><h2>Notas fiscais</h2>${rows.length?`<div class="table-scroll"><table><thead><tr><th>Evento</th><th>Cliente</th><th>Data</th><th>Valor</th><th>Status</th><th>Número / chave</th><th>Ações</th></tr></thead><tbody>
+ ${rows.map(x=>{const c=x.so_contracts||{},cl=c.so_clients||{},amount=x.amount??nfContractTotal(c),competence=x.competence_date||c.event_date||"";return `<tr><td><b>${esc(c.event_name||"—")}</b></td><td>${esc(cl.name||"—")}<br><span class="muted">${esc(cl.document||"CPF/CNPJ não informado")}</span></td><td>${dateBR(competence)}</td><td>${money(amount)}</td><td><span class="badge ${nfStatusClass(x.status)}">${nfStatusLabel(x.status)}</span></td><td><span class="nf-num">${esc(x.nfse_number||x.number_key||"—")}</span>${x.access_key?`<br><span class="muted nf-num">${esc(x.access_key)}</span>`:""}</td><td><div class="nf-actions">${x.status!=="issued"?`${write?`<button class="btn small gray" data-nf-edit="${x.id}">Editar</button>`:""}<button class="btn small gray" data-nf-copy="${x.id}">Copiar</button><a class="btn small" target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/">Emitir</a>${write?`<button class="btn small" data-nf-issue="${x.id}">Registrar</button>`:""}`:`${write?`<button class="btn small gray" data-nf-issue="${x.id}">Editar</button>`:""}<a class="btn small gray" target="_blank" rel="noopener" href="https://www.gov.br/pt-br/servicos/consultar-nota-fiscal-de-servico-eletronica">Consultar</a>`}${write?`<button class="btn small danger" data-nf-delete="${x.id}">Excluir</button>`:""}</div></td></tr>`}).join("")}</tbody></table></div>`:'<div class="empty">Nenhuma NFS-e cadastrada.</div>'}</div>
  <div id="nfForm"></div>`;
 }
 async function usuarios(){
@@ -963,8 +966,8 @@ async function usuarios(){
  <label>E-mail<input name="email" type="email" required autocomplete="off" placeholder="usuario@gmail.com"></label>
  <label>Perfil<select name="role"><option value="operator">Operador</option><option value="viewer">Consulta</option><option value="admin">Administrador</option></select></label>
  <div class="full"><button class="btn">Adicionar acesso</button></div></form></div>
- <div class="card"><h2>Pessoas com acesso</h2><table><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Status</th><th>Emitir NFS-e</th><th>Ações</th></tr>
- ${users.map(x=>`<tr><td>${esc(x.name)}</td><td><div class="row"><input style="min-width:230px;margin:0" type="email" data-google-input="${x.id}" value="${esc(x.google_email||"")}" placeholder="Vincular e-mail Google"><button class="btn small gray" data-google-save="${x.id}">Salvar</button></div></td><td>${esc(({operator:"Operador",viewer:"Consulta",admin:"Administrador"})[x.role]||x.role)}</td><td><span class="badge ${x.active?"paid":""}">${x.active?"ATIVO":"BLOQUEADO"}</span></td><td>${x.role==="operator"?`<label><input type="checkbox" data-nfse-permission="${x.id}" ${x.can_issue_nfse?"checked":""}> Autorizar</label>`:x.role==="admin"?"Administrador":"Sem acesso"}</td><td>${x.id!==me.id?`<button class="btn small gray" data-local-toggle="${x.id}" data-active="${x.active}">${x.active?"Bloquear":"Reativar"}</button>`:""}</td></tr>`).join("")}</table></div>`;
+ <div class="card"><h2>Pessoas com acesso</h2><div class="table-scroll"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Status</th><th>Emitir NFS-e</th><th>Ações</th></tr></thead><tbody>
+ ${users.map(x=>`<tr><td>${esc(x.name)}</td><td><div class="row"><input style="min-width:230px;margin:0" type="email" data-google-input="${x.id}" value="${esc(x.google_email||"")}" placeholder="Vincular e-mail Google"><button class="btn small gray" data-google-save="${x.id}">Salvar</button></div></td><td>${esc(({operator:"Operador",viewer:"Consulta",admin:"Administrador"})[x.role]||x.role)}</td><td><span class="badge ${x.active?"paid":""}">${x.active?"ATIVO":"BLOQUEADO"}</span></td><td>${x.role==="operator"?`<label><input type="checkbox" data-nfse-permission="${x.id}" ${x.can_issue_nfse?"checked":""}> Autorizar</label>`:x.role==="admin"?"Administrador":"Sem acesso"}</td><td>${x.id!==me.id?`<button class="btn small gray" data-local-toggle="${x.id}" data-active="${x.active}">${x.active?"Bloquear":"Reativar"}</button>`:""}</td></tr>`).join("")}</tbody></table></div></div>`;
 }
 async function auditoria(){
  if(profile.role!=="admin")return `<h1>Histórico</h1><div class=warnbox>Acesso exclusivo da administração.</div>`;
@@ -979,7 +982,7 @@ async function auditoria(){
   expense:"Despesa",nfse:"Nota fiscal",booking_request:"Solicitação",legacy_event:"Compromisso da planilha",
   legacy_note:"Anotação da planilha",user:"Equipe / acesso",agenda:"Agenda",agenda_pdf:"Agenda PDF"
  }[v]||String(v||"Sistema"));
- return `<div class="top"><div><div class="page-kicker">Administração</div><h1>Histórico de atividades</h1><p class="muted">Registro auditável e não editável de todas as criações, edições e exclusões no sistema.</p></div><span class="badge">Somente leitura</span></div><table><tr><th>Data</th><th>Atividade</th><th>Área</th><th>Registro</th></tr>${(data||[]).map(x=>`<tr><td>${dtBR(x.created_at)}</td><td>${esc(actionLabel(x.action))}</td><td>${esc(entityLabel(x.entity))}</td><td><details><summary>Detalhes</summary><code>${esc(JSON.stringify(x.details))}</code></details></td></tr>`).join("")}</table>`;
+ return `<div class="top"><div><div class="page-kicker">Administração</div><h1>Histórico de atividades</h1><p class="muted">Registro auditável e não editável de todas as criações, edições e exclusões no sistema.</p></div><span class="badge">Somente leitura</span></div>${(data||[]).length?`<div class="table-wrap"><table><thead><tr><th>Data</th><th>Atividade</th><th>Área</th><th>Registro</th></tr></thead><tbody>${(data||[]).map(x=>`<tr><td>${dtBR(x.created_at)}</td><td>${esc(actionLabel(x.action))}</td><td>${esc(entityLabel(x.entity))}</td><td><details><summary>Detalhes</summary><code>${esc(JSON.stringify(x.details))}</code></details></td></tr>`).join("")}</tbody></table></div>`:'<div class="empty">Nenhuma atividade registrada ainda.</div>'}`;
 }
 
 function emv(i,v){return i+String(v.length).padStart(2,"0")+v}function crc(s){let c=65535;for(const h of s){c^=h.charCodeAt(0)<<8;for(let i=0;i<8;i++)c=(c&32768)?((c<<1)^4129)&65535:(c<<1)&65535}return c.toString(16).toUpperCase().padStart(4,"0")}
@@ -1279,7 +1282,39 @@ function bindPage(){
  });
  document.querySelectorAll("[data-local-toggle]").forEach(b=>b.onclick=async()=>{const active=b.dataset.active!=="true";const {data,error}=await publicClient.rpc("so_local_set_active",{p_token:sessionToken,p_user_id:b.dataset.localToggle,p_active:active});if(error||!data?.ok)return toast("Não foi possível alterar o usuário");await audit("update","user",b.dataset.localToggle,{active}).catch(console.warn);toast(active?"Usuário reativado":"Usuário bloqueado");render()});
 
- if($("#newClient"))$("#newClient").onclick=()=>{$("#clientForm").innerHTML=clientForm();$("#cf").onsubmit=async e=>{e.preventDefault();let o=Object.fromEntries(new FormData(e.target));let {data,error}=await sb.from("so_clients").insert(o).select().single();if(error)return toast(error.message);await audit("create","client",data.id,{name:data.name});toast("Cliente salvo");render()}};
+ if($("#newClient"))$("#newClient").onclick=()=>{
+  $("#clientForm").innerHTML=clientForm();
+  $("#clientForm").scrollIntoView({behavior:"smooth",block:"start"});
+  const closeClientForm=()=>{$("#clientForm").innerHTML=""};
+  document.querySelectorAll("[data-cancel-client]").forEach(btn=>btn.onclick=closeClientForm);
+  $("#cf input[name=name]")?.focus();
+  $("#cf").onsubmit=async e=>{
+   e.preventDefault();
+   const form=e.target, submit=form.querySelector('[type="submit"]');
+   if(submit.disabled)return;
+   const f=new FormData(form);
+   const payload={
+    name:String(f.get("name")||"").trim(),
+    document:String(f.get("document")||"").trim()||null,
+    phone:String(f.get("phone")||"").trim()||null,
+    email:String(f.get("email")||"").trim()||null,
+    address:String(f.get("address")||"").trim()||null,
+    notes:String(f.get("notes")||"").trim()||null
+   };
+   if(!payload.name)return toast("Informe o nome do cliente.");
+   submit.disabled=true;submit.textContent="Salvando…";
+   try{
+    const {data,error}=await sb.from("so_clients").insert(payload).select().single();
+    if(error||!data)throw new Error(error?.message||"Não foi possível salvar o cliente.");
+    await audit("create","client",data.id,{name:data.name}).catch(console.warn);
+    toast("Cliente salvo.");
+    await render();
+   }catch(err){
+    toast(err?.message||String(err));
+    submit.disabled=false;submit.textContent="Salvar cliente";
+   }
+  };
+ };
  document.querySelectorAll("[data-edit-client]").forEach(b=>b.onclick=()=>{
   const cl=(window.__solarClients||[]).find(x=>String(x.id)===String(b.dataset.editClient));
   if(!cl)return toast("Cliente não encontrado");
@@ -1334,8 +1369,8 @@ function bindPage(){
   }
  });
 
- if($("#newContract"))$("#newContract").onclick=()=>{window.__bookingPrefill=null;window.__bookingContractRequestId=null;$("#contractForm").innerHTML=contractForm();bindPaymentPlan($("#ctf"));$("#ctf").onsubmit=async e=>{e.preventDefault();await saveContractForm(e.target)}};
- if(route==="contratos"&&window.__bookingPrefill&&$("#contractForm")){const p=window.__bookingPrefill;$("#contractForm").innerHTML=contractForm(p,p.event_date||"",1);bindPaymentPlan($("#ctf"));$("#contractForm").scrollIntoView({behavior:"smooth",block:"start"});$("#ctf").onsubmit=async e=>{e.preventDefault();await saveContractForm(e.target)}};
+ if($("#newContract"))$("#newContract").onclick=()=>{window.__bookingPrefill=null;window.__bookingContractRequestId=null;$("#contractForm").innerHTML=contractForm();bindPaymentPlan($("#ctf"));$("#ctf").onsubmit=async e=>{e.preventDefault();await saveContractForm(e.target)};if($("#cancelContractEdit"))$("#cancelContractEdit").onclick=()=>{$("#contractForm").innerHTML=""}};
+ if(route==="contratos"&&window.__bookingPrefill&&$("#contractForm")){const p=window.__bookingPrefill;$("#contractForm").innerHTML=contractForm(p,p.event_date||"",1);bindPaymentPlan($("#ctf"));$("#contractForm").scrollIntoView({behavior:"smooth",block:"start"});$("#ctf").onsubmit=async e=>{e.preventDefault();await saveContractForm(e.target)};if($("#cancelContractEdit"))$("#cancelContractEdit").onclick=()=>{window.__bookingPrefill=null;window.__bookingContractRequestId=null;$("#contractForm").innerHTML=""}};
  document.querySelectorAll("[data-edit-contract]").forEach(b=>b.onclick=async()=>{
   const id=b.dataset.editContract;
   const item=(window.__solarContracts||[]).find(x=>String(x.id)===String(id));
@@ -1562,7 +1597,7 @@ function bindPage(){
     updated_at:new Date().toISOString()
    };
    if(intent==="ready"){const missing=[];if(!cl.document)missing.push("CPF/CNPJ do tomador");if(!o.competence_date)missing.push("competência");if(!(o.amount>0))missing.push("valor");if(!o.service_description)missing.push("descrição do serviço");if(!o.service_code)missing.push("código do serviço");if(missing.length)return toast("Falta: "+missing.join(", "));o.status="ready"}else o.status="draft";
-   const {error}=await sb.from("so_nfse").update(o).eq("id",id);if(error)return toast(error.message);await audit("update","nfse",id,{status:o.status,amount:o.amount});toast(o.status==="ready"?"NFS-e pronta para emissão":"Rascunho salvo");render()
+   const {data:nfRows,error}=await sb.from("so_nfse").update(o).eq("id",id).select("id");if(error)return toast(error.message);if(!nfRows?.length)return toast("Não foi possível atualizar a NFS-e (verifique a permissão no banco).");await audit("update","nfse",id,{status:o.status,amount:o.amount}).catch(console.warn);toast(o.status==="ready"?"NFS-e pronta para emissão":"Rascunho salvo");render()
   };
  });
  document.querySelectorAll("[data-nf-issue]").forEach(b=>b.onclick=()=>{
@@ -1572,7 +1607,7 @@ function bindPage(){
   $("#nfIssueForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),id=f.get("id"),key=String(f.get("access_key")||"").replace(/\D/g,""),num=String(f.get("nfse_number")||"").trim(),nextStatus=String(f.get("status")||"issued");
    if(key&&key.length!==44)return toast("A chave de acesso nacional deve ter 44 dígitos");
    const o={status:nextStatus,nfse_number:num,access_key:key||null,number_key:key||num,issue_date:f.get("issue_date"),amount:Number(f.get("amount")||0),file_url:String(f.get("file_url")||"").trim()||null,notes:String(f.get("notes")||"").trim(),environment:"manual",last_error:null,updated_at:new Date().toISOString()};
-   const {error}=await sb.from("so_nfse").update(o).eq("id",id);if(error)return toast(error.message);await audit(wasIssued?"update":"issue","nfse",id,{nfse_number:num,has_access_key:!!key,amount:o.amount,status:nextStatus});toast(wasIssued?"NFS-e atualizada":"NFS-e registrada");render()
+   const {data:nfRows,error}=await sb.from("so_nfse").update(o).eq("id",id).select("id");if(error)return toast(error.message);if(!nfRows?.length)return toast("Não foi possível atualizar a NFS-e (verifique a permissão no banco).");await audit(wasIssued?"update":"issue","nfse",id,{nfse_number:num,has_access_key:!!key,amount:o.amount,status:nextStatus}).catch(console.warn);toast(wasIssued?"NFS-e atualizada":"NFS-e registrada");render()
   };
  });
  document.querySelectorAll("[data-nf-delete]").forEach(b=>b.onclick=async()=>{

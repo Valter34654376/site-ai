@@ -78,7 +78,7 @@ export async function saveParcelEdit({ client, audit, receivableId, input, forma
 
   if (unchanged) return { ok: true, unchanged: true };
 
-  const { error: updateError } = await client
+  const { data: updatedRows, error: updateError } = await client
     .from("so_receivables")
     .update({
       description: validated.description,
@@ -86,9 +86,13 @@ export async function saveParcelEdit({ client, audit, receivableId, input, forma
       due_date: validated.dueDate,
       status,
     })
-    .eq("id", receivableId);
+    .eq("id", receivableId)
+    .select("id");
 
   if (updateError) throw new Error(updateError.message);
+  if (!updatedRows?.length) {
+    throw new Error("Não foi possível atualizar a parcela (registro não encontrado ou sem permissão no banco).");
+  }
 
   let auditError = null;
   try {

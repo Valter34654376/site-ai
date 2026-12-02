@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { computeReceivableStatus, saveParcelEdit, validateParcelEdit } from "../solar-opara-static/parcel-edit.js";
 
-function createFakeClient({ receivable, payments = [], checkouts = [], updateError = null }) {
+function createFakeClient({ receivable, payments = [], checkouts = [], updateError = null, updateAffectsZero = false }) {
   const updates = [];
   const client = {
     from(table) {
@@ -22,10 +22,11 @@ function createFakeClient({ receivable, payments = [], checkouts = [], updateErr
         },
         then(resolve) {
           if (pendingUpdate && table === "so_receivables") {
-            if (updateError) return resolve({ error: updateError });
+            if (updateError) return resolve({ data: null, error: updateError });
+            if (updateAffectsZero) return resolve({ data: [], error: null });
             updates.push({ id: filters.id, values: pendingUpdate });
             Object.assign(receivable, pendingUpdate);
-            return resolve({ error: null });
+            return resolve({ data: [{ id: receivable.id }], error: null });
           }
           if (table === "so_payments") {
             const data = payments.filter(p =>
@@ -233,4 +234,15 @@ test("saveParcelEdit protects online-linked and cancelled-contract receivables w
   });
   assert.equal(cancelled.status, "cancelled");
   assert.equal(cancelClient.updates[0].values.status, "cancelled");
+
+  const zeroRowClient = createFakeClient({ receivable: { ...base }, updateAffectsZero: true });
+  await assert.rejects(
+    () => saveParcelEdit({
+      client: zeroRowClient.client,
+      audit: async () => {},
+      receivableId: "rec-4",
+      input: { description: "Sem permissão", amount: "300", dueDate: "2025-09-20", status: "active" },
+    }),
+    /sem permissão no banco/,
+  );
 });

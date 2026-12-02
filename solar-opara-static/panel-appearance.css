@@ -74,7 +74,35 @@
 .charge-table { overflow-x: auto; border-top: 1px solid var(--panel-border); }
 .panel-shell .main .charge-table table {
   display: table;
+  width: 100%;
   min-width: 680px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.panel-shell .main .table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--panel-border);
+  border-radius: 20px;
+  background: var(--panel-surface);
+  box-shadow: var(--panel-shadow);
+}
+
+.panel-shell .main .card .table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  background: var(--panel-surface);
+}
+
+.panel-shell .main .table-wrap table,
+.panel-shell .main .card .table-scroll table {
+  display: table;
+  width: 100%;
+  min-width: 640px;
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -239,18 +267,80 @@
 .login-page.panel-signin {
   display: grid;
   min-height: 100vh;
-  grid-template-columns: 1fr;
-  place-items: center;
-  background: radial-gradient(ellipse at 50% 23%, #f5eddf 0%, var(--panel-background) 59%);
+  grid-template-columns: 1.15fr .85fr;
+  align-items: stretch;
+  background: #111b15;
 }
 
-.panel-signin .login { width: 100%; background: none; }
+.panel-signin .login-art {
+  position: relative;
+  overflow: hidden;
+  padding: 64px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 14px;
+  background: linear-gradient(180deg, rgba(8, 15, 10, .14), rgba(8, 15, 10, .86)), url('/solar-opara-panel-hero.webp') center/cover no-repeat;
+}
+
+.panel-signin .login-art::before {
+  content: "SOLAR OPARÁ";
+  position: absolute;
+  top: 42px;
+  left: 58px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .24em;
+  color: rgba(255, 255, 255, .82);
+}
+
+.panel-signin .login-art h2 {
+  position: relative;
+  margin: 0;
+  max-width: 690px;
+  color: #fff;
+  font-family: inherit;
+  font-size: clamp(36px, 4.4vw, 62px);
+  font-weight: 600;
+  line-height: 1.02;
+  letter-spacing: -.045em;
+}
+
+.panel-signin .login-art p {
+  position: relative;
+  margin: 0;
+  max-width: 540px;
+  color: rgba(255, 255, 255, .78);
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+.panel-signin .login {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 34px;
+  background: radial-gradient(ellipse at 50% 23%, #f5eddf 0%, var(--panel-background) 62%);
+}
 .panel-signin .login .card { border-color: var(--panel-border); border-radius: 29px; box-shadow: 0 12px 42px #3c342414; }
 .panel-signin .login-logo { margin-bottom: 24px; }
 .panel-signin .login-logo strong { color: var(--panel-ink); font-family: inherit; font-size: 1.21rem; letter-spacing: -.035em; }
 .panel-signin .login h1 { color: var(--panel-ink); font-family: inherit; font-size: clamp(1.45rem, 5.8vw, 1.82rem); letter-spacing: -.04em; }
 .panel-signin .muted { color: var(--panel-muted); }
 .panel-signin .btn { width: 100%; min-height: 44px; margin-top: 10px; border-radius: 13px; background: var(--panel-accent); }
+
+@media (max-width: 1050px) {
+  .login-page.panel-signin { grid-template-columns: 1fr; }
+  .panel-signin .login-art { min-height: 42vh; padding: 40px 28px; }
+  .panel-signin .login-art::before { top: 24px; left: 28px; }
+}
+
+@media (max-width: 560px) {
+  .panel-signin .login-art { min-height: 36vh; padding: 32px 20px; }
+  .panel-signin .login-art::before { top: 20px; left: 20px; }
+  .panel-signin .login { padding: 20px 14px; }
+}
 
 @media (min-width: 851px) and (max-width: 1120px) {
   .panel-shell { --sidebar-width: 211px; }

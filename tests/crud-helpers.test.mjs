@@ -53,8 +53,9 @@ function createFakeDb(seed = {}, { rpcImpl } = {}) {
           return { data: updated, error: null };
         }
         if (op === "delete") {
+          const deleted = list.filter(row => matches(row, eqs, ins)).map(r => ({ ...r }));
           tables[table] = list.filter(row => !matches(row, eqs, ins));
-          return { data: null, error: null };
+          return { data: deleted, error: null };
         }
         const rows = list.filter(row => matches(row, eqs, ins)).map(r => ({ ...r }));
         if (wantSingle) return rows[0] ? { data: rows[0], error: null } : { data: null, error: { message: "Not found" } };
@@ -246,4 +247,30 @@ test("updateEntityWithAudit and deleteEntityWithAudit persist changes and audit"
   });
   assert.equal(db.tables.so_legacy_events.length, 0);
   assert.deepEqual(audits.map(a => a[0]), ["update", "delete"]);
+});
+
+test("updateEntityWithAudit and deleteEntityWithAudit fail clearly when RLS affects zero rows", async () => {
+  const zeroRowDb = {
+    from() {
+      const builder = {
+        update() { return builder; },
+        delete() { return builder; },
+        eq() { return builder; },
+        select() { return Promise.resolve({ data: [], error: null }); },
+      };
+      return builder;
+    },
+  };
+  let auditCalls = 0;
+  const audit = async () => { auditCalls++; };
+
+  await assert.rejects(
+    () => updateEntityWithAudit({ client: zeroRowDb, audit, table: "so_clients", entity: "client", id: "cli-1", values: { name: "X" } }),
+    /sem permissão no banco/,
+  );
+  await assert.rejects(
+    () => deleteEntityWithAudit({ client: zeroRowDb, audit, table: "so_clients", entity: "client", id: "cli-1" }),
+    /sem permissão no banco/,
+  );
+  assert.equal(auditCalls, 0);
 });

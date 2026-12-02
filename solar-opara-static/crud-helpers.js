@@ -86,12 +86,18 @@ export async function deleteReceivableWithAudit({ client, audit, receivableId })
 
   const paymentIds = (payments || []).map(p => p.id);
   if (paymentIds.length) {
-    const { error: delPayErr } = await client.from("so_payments").delete().in("id", paymentIds);
+    const { data: delPays, error: delPayErr } = await client.from("so_payments").delete().in("id", paymentIds).select("id");
     if (delPayErr) throw new Error(delPayErr.message);
+    if ((delPays?.length || 0) < paymentIds.length) {
+      throw new Error("Não foi possível excluir os pagamentos vinculados (verifique a permissão no banco).");
+    }
   }
 
-  const { error: delRecErr } = await client.from("so_receivables").delete().eq("id", receivableId);
+  const { data: delRecs, error: delRecErr } = await client.from("so_receivables").delete().eq("id", receivableId).select("id");
   if (delRecErr) throw new Error(delRecErr.message);
+  if (!delRecs?.length) {
+    throw new Error("Não foi possível excluir a parcela (registro não encontrado ou sem permissão no banco).");
+  }
 
   let auditError = null;
   try {
@@ -141,22 +147,34 @@ export async function deleteContractWithAudit({ client, audit, contractId }) {
     if (pErr) throw new Error(pErr.message);
     const paymentIds = (payments || []).map(p => p.id);
     if (paymentIds.length) {
-      const { error: delPayErr } = await client.from("so_payments").delete().in("id", paymentIds);
+      const { data: delPays, error: delPayErr } = await client.from("so_payments").delete().in("id", paymentIds).select("id");
       if (delPayErr) throw new Error(delPayErr.message);
+      if ((delPays?.length || 0) < paymentIds.length) {
+        throw new Error("Não foi possível excluir os pagamentos do contrato (verifique a permissão no banco).");
+      }
       deletedPayments = paymentIds.length;
     }
-    const { error: delRecErr } = await client.from("so_receivables").delete().in("id", receivableIds);
+    const { data: delRecs, error: delRecErr } = await client.from("so_receivables").delete().in("id", receivableIds).select("id");
     if (delRecErr) throw new Error(delRecErr.message);
+    if ((delRecs?.length || 0) < receivableIds.length) {
+      throw new Error("Não foi possível excluir as parcelas do contrato (verifique a permissão no banco).");
+    }
   }
 
   const nfseIds = (nfses || []).map(n => n.id);
   if (nfseIds.length) {
-    const { error: delNfErr } = await client.from("so_nfse").delete().in("id", nfseIds);
+    const { data: delNfs, error: delNfErr } = await client.from("so_nfse").delete().in("id", nfseIds).select("id");
     if (delNfErr) throw new Error(delNfErr.message);
+    if ((delNfs?.length || 0) < nfseIds.length) {
+      throw new Error("Não foi possível excluir as notas fiscais do contrato (verifique a permissão no banco).");
+    }
   }
 
-  const { error: delContractErr } = await client.from("so_contracts").delete().eq("id", contractId);
+  const { data: delContracts, error: delContractErr } = await client.from("so_contracts").delete().eq("id", contractId).select("id");
   if (delContractErr) throw new Error(delContractErr.message);
+  if (!delContracts?.length) {
+    throw new Error("Não foi possível excluir o contrato (registro não encontrado ou sem permissão no banco).");
+  }
 
   let auditError = null;
   try {
@@ -201,8 +219,11 @@ export async function deleteClientWithAudit({ client, audit, clientId, cascadeCo
     await deleteContractWithAudit({ client, audit, contractId: contract.id });
   }
 
-  const { error: delErr } = await client.from("so_clients").delete().eq("id", clientId);
+  const { data: delClients, error: delErr } = await client.from("so_clients").delete().eq("id", clientId).select("id");
   if (delErr) throw new Error(delErr.message);
+  if (!delClients?.length) {
+    throw new Error("Não foi possível excluir o cliente (registro não encontrado ou sem permissão no banco).");
+  }
 
   let auditError = null;
   try {
@@ -241,8 +262,11 @@ export async function reverseOrDeletePaymentWithAudit({ client, audit, paymentId
     const msg = String(rpcResult.error.message || "");
     if (/Could not find the function|function .* does not exist/i.test(msg)) {
       mode = "deleted";
-      const { error: delErr } = await client.from("so_payments").delete().eq("id", paymentId);
+      const { data: delPays, error: delErr } = await client.from("so_payments").delete().eq("id", paymentId).select("id");
       if (delErr) throw new Error(delErr.message);
+      if (!delPays?.length) {
+        throw new Error("Não foi possível excluir o pagamento (registro não encontrado ou sem permissão no banco).");
+      }
       const [{ data: rec, error: recErr }, { data: remaining, error: remErr }] = await Promise.all([
         client.from("so_receivables").select("amount,status").eq("id", payment.receivable_id).single(),
         client.from("so_payments").select("amount").eq("receivable_id", payment.receivable_id).eq("reversed", false),
@@ -252,8 +276,9 @@ export async function reverseOrDeletePaymentWithAudit({ client, audit, paymentId
         const totalCents = Math.round(Number(rec.amount) * 100);
         const paidCents = (remaining || []).reduce((sum, item) => sum + Math.round(Number(item.amount) * 100), 0);
         const nextStatus = computeReceivableStatus(totalCents, paidCents);
-        const { error: updErr } = await client.from("so_receivables").update({ status: nextStatus }).eq("id", payment.receivable_id);
+        const { data: updRows, error: updErr } = await client.from("so_receivables").update({ status: nextStatus }).eq("id", payment.receivable_id).select("id");
         if (updErr) throw new Error(updErr.message);
+        if (!updRows?.length) throw new Error("Não foi possível recalcular o status da parcela (verifique a permissão no banco).");
       }
     } else {
       throw new Error(msg);
@@ -276,8 +301,11 @@ export async function reverseOrDeletePaymentWithAudit({ client, audit, paymentId
 }
 
 export async function updateEntityWithAudit({ client, audit, table, entity, id, values, previous }) {
-  const { data, error } = await client.from(table).update(values).eq("id", id).select().single();
+  const { data, error } = await client.from(table).update(values).eq("id", id).select("id");
   if (error) throw new Error(error.message);
+  if (!data?.length) {
+    throw new Error("Não foi possível salvar a alteração (registro não encontrado ou sem permissão no banco).");
+  }
 
   let auditError = null;
   try {
@@ -286,12 +314,15 @@ export async function updateEntityWithAudit({ client, audit, table, entity, id, 
     auditError = err;
   }
 
-  return { ok: true, data, auditError };
+  return { ok: true, data: data[0], auditError };
 }
 
 export async function deleteEntityWithAudit({ client, audit, table, entity, id, snapshot }) {
-  const { error } = await client.from(table).delete().eq("id", id);
+  const { data, error } = await client.from(table).delete().eq("id", id).select("id");
   if (error) throw new Error(error.message);
+  if (!data?.length) {
+    throw new Error("Não foi possível excluir o registro (registro não encontrado ou sem permissão no banco).");
+  }
 
   let auditError = null;
   try {
