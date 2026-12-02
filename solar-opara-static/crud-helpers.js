@@ -70,174 +70,31 @@ export async function createReceivableWithAudit({ client, audit, input }) {
   return { ok: true, receivable: data, auditError };
 }
 
-export async function deleteReceivableWithAudit({ client, audit, receivableId }) {
-  const [{ data: rec, error: recErr }, { data: payments, error: payErr }, { data: checkouts, error: chkErr }] = await Promise.all([
-    client.from("so_receivables").select("id,contract_id,description,amount,due_date,status").eq("id", receivableId).single(),
-    client.from("so_payments").select("id,amount,reversed").eq("receivable_id", receivableId),
-    client.from("so_online_checkouts").select("receivable_id,state").eq("receivable_id", receivableId),
-  ]);
-
-  if (recErr || payErr || chkErr || !rec) {
-    throw new Error(recErr?.message || payErr?.message || chkErr?.message || "Parcela não encontrada.");
+function throwDeleteError(error) {
+  if (error.code === "23503" && /so_online_(checkouts|transactions)/i.test(error.message)) {
+    throw new Error("Há uma cobrança ou um pagamento Sicoob vinculado a este registro. Resolva o vínculo antes de excluir.");
   }
-  if (checkouts?.length) {
-    throw new Error("Esta parcela possui cobrança online Sicoob vinculada e não pode ser apagada.");
-  }
-
-  const paymentIds = (payments || []).map(p => p.id);
-  if (paymentIds.length) {
-    const { data: delPays, error: delPayErr } = await client.from("so_payments").delete().in("id", paymentIds).select("id");
-    if (delPayErr) throw new Error(delPayErr.message);
-    if ((delPays?.length || 0) < paymentIds.length) {
-      throw new Error("Não foi possível excluir os pagamentos vinculados (verifique a permissão no banco).");
-    }
-  }
-
-  const { data: delRecs, error: delRecErr } = await client.from("so_receivables").delete().eq("id", receivableId).select("id");
-  if (delRecErr) throw new Error(delRecErr.message);
-  if (!delRecs?.length) {
-    throw new Error("Não foi possível excluir a parcela (registro não encontrado ou sem permissão no banco).");
-  }
-
-  let auditError = null;
-  try {
-    await audit("delete", "receivable", receivableId, {
-      contract_id: rec.contract_id,
-      description: rec.description,
-      amount: Number(rec.amount),
-      due_date: rec.due_date,
-      deleted_payments: paymentIds.length,
-    });
-  } catch (err) {
-    auditError = err;
-  }
-
-  return { ok: true, deletedPayments: paymentIds.length, auditError };
+  throw new Error(error.message);
 }
 
-export async function deleteContractWithAudit({ client, audit, contractId }) {
-  const [{ data: contract, error: cErr }, { data: receivables, error: rErr }, { data: nfses, error: nErr }] = await Promise.all([
-    client.from("so_contracts").select("id,client_id,event_name,event_date,rental_value,cleaning_fee,additional_value,status").eq("id", contractId).single(),
-    client.from("so_receivables").select("id,amount,description").eq("contract_id", contractId),
-    client.from("so_nfse").select("id,status,nfse_number").eq("contract_id", contractId),
-  ]);
-
-  if (cErr || rErr || nErr || !contract) {
-    throw new Error(cErr?.message || rErr?.message || nErr?.message || "Contrato não encontrado.");
-  }
-
-  const receivableIds = (receivables || []).map(r => r.id);
-  if (receivableIds.length) {
-    const { data: checkouts, error: chkErr } = await client
-      .from("so_online_checkouts")
-      .select("receivable_id,state")
-      .in("receivable_id", receivableIds);
-    if (chkErr) throw new Error(chkErr.message);
-    if (checkouts?.length) {
-      throw new Error("Este contrato possui cobrança online Sicoob vinculada e não pode ser apagado.");
-    }
-  }
-
-  let deletedPayments = 0;
-  if (receivableIds.length) {
-    const { data: payments, error: pErr } = await client
-      .from("so_payments")
-      .select("id")
-      .in("receivable_id", receivableIds);
-    if (pErr) throw new Error(pErr.message);
-    const paymentIds = (payments || []).map(p => p.id);
-    if (paymentIds.length) {
-      const { data: delPays, error: delPayErr } = await client.from("so_payments").delete().in("id", paymentIds).select("id");
-      if (delPayErr) throw new Error(delPayErr.message);
-      if ((delPays?.length || 0) < paymentIds.length) {
-        throw new Error("Não foi possível excluir os pagamentos do contrato (verifique a permissão no banco).");
-      }
-      deletedPayments = paymentIds.length;
-    }
-    const { data: delRecs, error: delRecErr } = await client.from("so_receivables").delete().in("id", receivableIds).select("id");
-    if (delRecErr) throw new Error(delRecErr.message);
-    if ((delRecs?.length || 0) < receivableIds.length) {
-      throw new Error("Não foi possível excluir as parcelas do contrato (verifique a permissão no banco).");
-    }
-  }
-
-  const nfseIds = (nfses || []).map(n => n.id);
-  if (nfseIds.length) {
-    const { data: delNfs, error: delNfErr } = await client.from("so_nfse").delete().in("id", nfseIds).select("id");
-    if (delNfErr) throw new Error(delNfErr.message);
-    if ((delNfs?.length || 0) < nfseIds.length) {
-      throw new Error("Não foi possível excluir as notas fiscais do contrato (verifique a permissão no banco).");
-    }
-  }
-
-  const { data: delContracts, error: delContractErr } = await client.from("so_contracts").delete().eq("id", contractId).select("id");
-  if (delContractErr) throw new Error(delContractErr.message);
-  if (!delContracts?.length) {
-    throw new Error("Não foi possível excluir o contrato (registro não encontrado ou sem permissão no banco).");
-  }
-
-  let auditError = null;
-  try {
-    await audit("delete", "contract", contractId, {
-      client_id: contract.client_id,
-      event_name: contract.event_name,
-      event_date: contract.event_date,
-      total: Number(contract.rental_value || 0) + Number(contract.cleaning_fee || 0) + Number(contract.additional_value || 0),
-      deleted_receivables: receivableIds.length,
-      deleted_payments: deletedPayments,
-      deleted_nfse: nfseIds.length,
-    });
-  } catch (err) {
-    auditError = err;
-  }
-
-  return {
-    ok: true,
-    deletedReceivables: receivableIds.length,
-    deletedPayments,
-    deletedNfse: nfseIds.length,
-    auditError,
-  };
+export async function deleteReceivable({ client, receivableId }) {
+  const { data, error } = await client.from("so_receivables").delete().eq("id", receivableId).select("id");
+  if (error) throwDeleteError(error);
+  if (!data?.length) throw new Error("Parcela não encontrada ou sem permissão para excluir.");
 }
 
-export async function deleteClientWithAudit({ client, audit, clientId, cascadeContracts = false }) {
-  const [{ data: cl, error: clErr }, { data: contracts, error: ctrErr }] = await Promise.all([
-    client.from("so_clients").select("id,name,document,email,phone").eq("id", clientId).single(),
-    client.from("so_contracts").select("id,event_name").eq("client_id", clientId),
-  ]);
+export async function deleteContract({ client, contractId }) {
+  const { data, error } = await client.from("so_contracts").delete().eq("id", contractId).select("id");
+  if (error) throwDeleteError(error);
+  if (!data?.length) throw new Error("Contrato não encontrado ou sem permissão para excluir.");
+}
 
-  if (clErr || ctrErr || !cl) {
-    throw new Error(clErr?.message || ctrErr?.message || "Cliente não encontrado.");
-  }
-
-  const linkedContracts = contracts || [];
-  if (linkedContracts.length && !cascadeContracts) {
-    throw new Error(`Este cliente possui ${linkedContracts.length} contrato(s) vinculado(s).`);
-  }
-
-  for (const contract of linkedContracts) {
-    await deleteContractWithAudit({ client, audit, contractId: contract.id });
-  }
-
-  const { data: delClients, error: delErr } = await client.from("so_clients").delete().eq("id", clientId).select("id");
-  if (delErr) throw new Error(delErr.message);
-  if (!delClients?.length) {
-    throw new Error("Não foi possível excluir o cliente (registro não encontrado ou sem permissão no banco).");
-  }
-
-  let auditError = null;
-  try {
-    await audit("delete", "client", clientId, {
-      name: cl.name,
-      document: cl.document,
-      email: cl.email,
-      deleted_contracts: linkedContracts.length,
-    });
-  } catch (err) {
-    auditError = err;
-  }
-
-  return { ok: true, deletedContracts: linkedContracts.length, auditError };
+export async function deleteClient({ client, clientId, cascadeContracts = false }) {
+  const { error } = await client.rpc("so_delete_client", {
+    p_client_id: clientId,
+    p_cascade_contracts: cascadeContracts,
+  });
+  if (error) throwDeleteError(error);
 }
 
 export async function reverseOrDeletePaymentWithAudit({ client, audit, paymentId, reason }) {

@@ -68,17 +68,17 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0";
 import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 import { loadDashboard, renderDashboard, bindDashboard, readRows } from "./dashboard.js";
 import { bindPaymentSetup, openOnlinePayment, paymentRequest, renderPaymentSetup } from "./payments-online.js";
-import { bindExpenses, renderExpenses } from "./expenses.js?v=4";
+import { bindExpenses, renderExpenses } from "./expenses.js?v=5";
 import { openEditParcelModal } from "./parcel-edit.js?v=4";
 import {
  createReceivableWithAudit,
- deleteClientWithAudit,
- deleteContractWithAudit,
+ deleteClient,
+ deleteContract,
  deleteEntityWithAudit,
- deleteReceivableWithAudit,
+ deleteReceivable,
  reverseOrDeletePaymentWithAudit,
  updateEntityWithAudit
-} from "./crud-helpers.js?v=4";
+} from "./crud-helpers.js?v=5";
 
 const SUPABASE_URL="https://bdfojankowlfuezdhdjl.supabase.co";
 const SUPABASE_KEY="sb_publishable_mHNwZ6rrplQy9P-0o3wfnQ_iRC_AvYY";
@@ -122,7 +122,12 @@ const dtBR=v=>v?new Date(v).toLocaleString("pt-BR"):"—";
 const saoPauloDay=new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Sao_Paulo",dateStyle:"short"});
 const toast=t=>{let x=document.createElement("div");x.className="toast";x.textContent=t;document.body.appendChild(x);setTimeout(()=>x.remove(),2500)};
 const id=()=>crypto.randomUUID();
-const audit=async(action,entity,entity_id,details={})=>{await sb.from("so_audit").insert({action,entity,entity_id:String(entity_id||""),details})};
+const auditedInDatabase=new Set(["client","contract","receivable","payment","expense","nfse","legacy_event","legacy_note","booking_request"]);
+const audit=async(action,entity,entity_id,details={})=>{
+ if(auditedInDatabase.has(entity)&&action!=="prepare_contract")return;
+ const {error}=await sb.from("so_audit").insert({action,entity,entity_id:String(entity_id||""),details});
+ if(error)console.warn("Falha ao registrar atividade no histórico",error);
+};
 async function passwordDigest(username,password){
  const enc=new TextEncoder();
  const key=await crypto.subtle.importKey("raw",enc.encode(password),"PBKDF2",false,["deriveBits"]);
@@ -326,7 +331,7 @@ async function clientes(){
  if(error)return `<div class="top"><h1>Clientes</h1></div><div class="warnbox">${esc(error.message)}</div>`;
  window.__solarClients=data||[];
  const write=canRecordPayment();
- return `<div class="top"><h1>Clientes</h1>${write?'<button type="button" class="btn" id="newClient">+ Novo cliente</button>':""}</div><div id="clientForm"></div>${(data||[]).length?`<div class="table-wrap"><table><thead><tr><th>Nome</th><th>CPF/CNPJ</th><th>Telefone</th><th>E-mail</th><th>Ações</th></tr></thead><tbody>${(data||[]).map(x=>`<tr><td><b>${esc(x.name)}</b>${x.address?`<br><small class="muted">${esc(x.address)}</small>`:""}</td><td>${esc(x.document)}</td><td>${esc(x.phone)}</td><td>${esc(x.email)}</td><td><div class="row">${write?`<button type="button" class="btn small gray" data-edit-client="${esc(x.id)}">Editar</button><button type="button" class="btn small danger" data-delete-client="${esc(x.id)}">Excluir</button>`:""}${x.email?`<a class="btn small gray" href="mailto:${encodeURIComponent(x.email)}?subject=${encodeURIComponent("Solar Opará")}" target="_blank">E-mail</a>`:""}</div></td></tr>`).join("")}</tbody></table></div>`:'<div class="empty">Nenhum cliente cadastrado.</div>'}`;
+ return `<div class="top"><h1>Clientes</h1>${write?'<button type="button" class="btn" id="newClient">+ Novo cliente</button>':""}</div><div id="clientForm"></div>${(data||[]).length?`<div class="table-wrap"><table><thead><tr><th>Nome</th><th>CPF/CNPJ</th><th>Telefone</th><th>E-mail</th><th>Ações</th></tr></thead><tbody>${(data||[]).map(x=>`<tr><td><b>${esc(x.name)}</b>${x.address?`<br><small class="muted">${esc(x.address)}</small>`:""}</td><td>${esc(x.document)}</td><td>${esc(x.phone)}</td><td>${esc(x.email)}</td><td><div class="row">${write?`<button type="button" class="btn small gray" data-edit-client="${esc(x.id)}">Editar</button>${recordDeleteButton("delete-client",x.id)}`:""}${x.email?`<a class="btn small gray" href="mailto:${encodeURIComponent(x.email)}?subject=${encodeURIComponent("Solar Opará")}" target="_blank">E-mail</a>`:""}</div></td></tr>`).join("")}</tbody></table></div>`:'<div class="empty">Nenhum cliente cadastrado.</div>'}`;
 }
 function clientForm(){return `<div class="card"><div class="top"><div><h2>Novo cliente</h2></div><button type="button" class="btn gray" data-cancel-client>Cancelar</button></div><form id="cf" class="form"><label>Nome/Razão social<input name="name" required></label><label>CPF/CNPJ<input name="document"></label><label>Telefone<input name="phone"></label><label>E-mail<input type="email" name="email"></label><label class="full">Endereço<input name="address"></label><label class="full">Observações<textarea name="notes"></textarea></label><div class="full row"><button type="submit" class="btn">Salvar cliente</button><button type="button" class="btn gray" data-cancel-client>Cancelar</button></div></form></div>`}
 async function ensureAgendaXLSX(){
@@ -359,10 +364,10 @@ async function planilha(){
   <tbody>${events.map(row=>{
    const sameDate=contractsByDate.get(row.event_date);
    const reference=sameDate?`<span class="badge">Conferir correspondência</span>${sameDate.map(title=>`<div>${esc(title)}</div>`).join("")}`:"—";
-   return `<tr data-legacy-row><td>${dateBR(row.event_date)}</td><td>${esc(row.description)}</td><td>${esc(row.source_sheet||"Planilha")}</td><td>${reference}</td>${write?`<td><div class="row"><button type="button" class="btn small gray" data-edit-legacy-event="${esc(row.id)}">Editar</button><button type="button" class="btn small danger" data-delete-legacy-event="${esc(row.id)}">Excluir</button></div></td>`:""}</tr>`;
+   return `<tr data-legacy-row><td>${dateBR(row.event_date)}</td><td>${esc(row.description)}</td><td>${esc(row.source_sheet||"Planilha")}</td><td>${reference}</td>${write?`<td><div class="row"><button type="button" class="btn small gray" data-edit-legacy-event="${esc(row.id)}">Editar</button>${recordDeleteButton("delete-legacy-event",row.id)}</div></td>`:""}</tr>`;
   }).join("")}</tbody></table></div>`:'<p class="muted">Nenhum compromisso importado.</p>'}</section>
   <section class="card" aria-labelledby="legacyNotesTitle"><h2 id="legacyNotesTitle">Anotações originais</h2>${notes.length?`<div class="table-scroll"><table><thead><tr><th scope="col">Anotação</th><th scope="col">Aba</th>${write?'<th scope="col">Ações</th>':""}</tr></thead>
-  <tbody>${notes.map(row=>`<tr data-legacy-row><td>${esc(row.note_text)}</td><td>${esc(row.source_sheet||"Planilha")}</td>${write?`<td><div class="row"><button type="button" class="btn small gray" data-edit-legacy-note="${esc(row.id)}">Editar</button><button type="button" class="btn small danger" data-delete-legacy-note="${esc(row.id)}">Excluir</button></div></td>`:""}</tr>`).join("")}</tbody></table></div>`:'<p class="muted">Nenhuma anotação importada.</p>'}</section>`;
+  <tbody>${notes.map(row=>`<tr data-legacy-row><td>${esc(row.note_text)}</td><td>${esc(row.source_sheet||"Planilha")}</td>${write?`<td><div class="row"><button type="button" class="btn small gray" data-edit-legacy-note="${esc(row.id)}">Editar</button>${recordDeleteButton("delete-legacy-note",row.id)}</div></td>`:""}</tr>`).join("")}</tbody></table></div>`:'<p class="muted">Nenhuma anotação importada.</p>'}</section>`;
 }
 function agendaDate(v,X){
  if(v instanceof Date&&!isNaN(v))return v.toISOString().slice(0,10);
@@ -542,9 +547,9 @@ async function agenda(){
   const sameDate=importedRecord&&contractedDates.has(x.event_date);
   const note=importedRecord?`<br><small class="muted">${sameDate?"Há contrato na data. Confira a correspondência.":"Sem contrato nesta data"}</small>`:"";
   const actionButtons=actions?(
-   x.origin==="system"?`<button type="button" class="btn small gray" data-agenda-edit-contract="${esc(x.id)}">Editar</button><button type="button" class="btn small danger" data-agenda-delete-contract="${esc(x.id)}">Excluir</button>`:
-   x.origin==="reservation"?`<button type="button" class="btn small gray" data-book-edit="${esc(x.id)}">Editar</button><button type="button" class="btn small danger" data-book-delete="${esc(x.id)}">Excluir</button>`:
-   `${!sameDate?`<button type="button" class="btn small gray" data-route="contratos" data-open-form="newContract" data-contract-date="${esc(x.event_date)}">Novo contrato</button>`:""}<button type="button" class="btn small gray" data-edit-legacy-event="${esc(x.id)}">Editar</button><button type="button" class="btn small danger" data-delete-legacy-event="${esc(x.id)}">Excluir</button>`
+   x.origin==="system"?`<button type="button" class="btn small gray" data-agenda-edit-contract="${esc(x.id)}">Editar</button>${recordDeleteButton("agenda-delete-contract",x.id)}`:
+   x.origin==="reservation"?`<button type="button" class="btn small gray" data-book-edit="${esc(x.id)}">Editar</button>${recordDeleteButton("book-delete",x.id)}`:
+   `${!sameDate?`<button type="button" class="btn small gray" data-route="contratos" data-open-form="newContract" data-contract-date="${esc(x.event_date)}">Novo contrato</button>`:""}<button type="button" class="btn small gray" data-edit-legacy-event="${esc(x.id)}">Editar</button>${recordDeleteButton("delete-legacy-event",x.id)}`
   ):"";
   return `<tr><td>${dateBR(x.event_date)}</td><td><b>${esc(x.label)}</b><br><span class="muted">${esc(x.subtitle)}</span></td><td>${originName[x.origin]}${note}</td>${actions?`<td><div class="row">${actionButtons}</div></td>`:""}</tr>`;
  }).join("")}</tbody></table></div>`:'<div class="empty">Nenhum evento neste mês.</div>'}</div>`;
@@ -562,7 +567,7 @@ async function solicitacoes(){
  return `<div class="top"><div><div class="page-kicker">Site público</div><h1>Solicitações de eventos</h1><p class="muted">Pedidos enviados pelo site. Aprovar reserva a data; criar contrato reaproveita os dados sem redigitação.</p></div></div>
  <div class="grid"><div class="card metric"><span>Novas</span><b>${fresh}</b><small>aguardando retorno</small></div><div class="card metric"><span>Aprovadas</span><b>${approved}</b><small>datas reservadas</small></div><div class="card metric"><span>Convertidas</span><b>${converted}</b><small>viraram contrato</small></div><div class="card metric"><span>Total</span><b>${rows.length}</b><small>solicitações recebidas</small></div></div>
  <div class="card"><div class="table-scroll"><table><thead><tr><th>Recebida</th><th>Data desejada</th><th>Cliente</th><th>Evento</th><th>Convidados</th><th>Status</th><th>Ações</th></tr></thead><tbody>
- ${rows.map(x=>{const [label,cls]=bookingStatus(x.status),contact=[x.phone,x.email].filter(Boolean).join(" · ");return `<tr><td>${dtBR(x.created_at)}</td><td><b>${dateBR(x.event_date)}</b></td><td><b>${esc(x.name)}</b><br><span class="muted">${esc(contact)}</span>${x.message?`<br><small class="muted">${esc(x.message)}</small>`:""}</td><td>${esc(x.event_type)}</td><td>${x.guest_count??"—"}</td><td><span class="badge ${cls}">${label}</span></td><td><div class="row">${write?(x.status==="new"?`<button class="btn small" data-book-approve="${x.id}">Aprovar</button><button class="btn small gray" data-book-contract="${x.id}">Criar contrato</button><button class="btn small gray" data-book-reject="${x.id}">Recusar</button>`:x.status==="approved"?`<button class="btn small" data-book-contract="${x.id}">Criar contrato</button><button class="btn small gray" data-book-reject="${x.id}">Cancelar reserva</button>`:"")+`<button type="button" class="btn small gray" data-book-edit="${esc(x.id)}">Editar</button><button type="button" class="btn small danger" data-book-delete="${esc(x.id)}">Excluir</button>`:""}</div></td></tr>`}).join("")}
+ ${rows.map(x=>{const [label,cls]=bookingStatus(x.status),contact=[x.phone,x.email].filter(Boolean).join(" · ");return `<tr><td>${dtBR(x.created_at)}</td><td><b>${dateBR(x.event_date)}</b></td><td><b>${esc(x.name)}</b><br><span class="muted">${esc(contact)}</span>${x.message?`<br><small class="muted">${esc(x.message)}</small>`:""}</td><td>${esc(x.event_type)}</td><td>${x.guest_count??"—"}</td><td><span class="badge ${cls}">${label}</span></td><td><div class="row">${write?(x.status==="new"?`<button class="btn small" data-book-approve="${x.id}">Aprovar</button><button class="btn small gray" data-book-contract="${x.id}">Criar contrato</button><button class="btn small gray" data-book-reject="${x.id}">Recusar</button>`:x.status==="approved"?`<button class="btn small" data-book-contract="${x.id}">Criar contrato</button><button class="btn small gray" data-book-reject="${x.id}">Cancelar reserva</button>`:"")+`<button type="button" class="btn small gray" data-book-edit="${esc(x.id)}">Editar</button>${recordDeleteButton("book-delete",x.id)}`:""}</div></td></tr>`}).join("")}
  </tbody></table></div></div>`;
 }
 async function bookingDateBusy(date){
@@ -632,7 +637,7 @@ async function contratos(){
  const write=canRecordPayment();
  const stMap={active:["ATIVO","paid"],completed:["CONCLUÍDO","paid"],draft:["RASCUNHO",""],cancelled:["CANCELADO","late"]};
  const fromSite=window.__bookingPrefill?`<div class="warnbox" style="margin-bottom:12px"><b>Contrato iniciado a partir de uma solicitação do site.</b><br><span>Confira valores, horários e condições antes de salvar.</span></div>`:"";
- return `<div class="top"><h1>Contratos</h1>${write?'<button type="button" class="btn" id="newContract">+ Novo contrato</button>':""}</div>${fromSite}<div id="contractForm"></div>${(c||[]).length?`<div class="table-wrap"><table><thead><tr><th>Evento</th><th>Cliente</th><th>Data</th><th>Situação</th><th>Total</th><th>Ações</th></tr></thead><tbody>${(c||[]).map(x=>{const [stLabel,stCls]=stMap[x.status]||[String(x.status||"ATIVO").toUpperCase(),""];return `<tr><td>${esc(x.event_name)}</td><td>${esc(x.so_clients?.name)}</td><td>${dateBR(x.event_date)}</td><td><span class="badge ${stCls}">${stLabel}</span></td><td>${money(Number(x.rental_value)+Number(x.cleaning_fee)+Number(x.additional_value))}</td><td><div class="row">${write?`<button type="button" class="btn small gray" data-edit-contract="${x.id}">Editar</button><button type="button" class="btn small danger" data-delete-contract="${x.id}">Excluir</button>`:""}<button type="button" class="btn small" data-doc="${x.id}">Contrato</button><button type="button" class="btn small gray" data-manual="${x.id}">Manual</button><button type="button" class="btn small gray" data-payment-plan="${x.id}">Carnê</button></div></td></tr>`}).join("")}</tbody></table></div>`:'<div class="empty">Nenhum contrato cadastrado.</div>'}<template id="clientOpts">${(cl||[]).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</template>`;
+ return `<div class="top"><h1>Contratos</h1>${write?'<button type="button" class="btn" id="newContract">+ Novo contrato</button>':""}</div>${fromSite}<div id="contractForm"></div>${(c||[]).length?`<div class="table-wrap"><table><thead><tr><th>Evento</th><th>Cliente</th><th>Data</th><th>Situação</th><th>Total</th><th>Ações</th></tr></thead><tbody>${(c||[]).map(x=>{const [stLabel,stCls]=stMap[x.status]||[String(x.status||"ATIVO").toUpperCase(),""];return `<tr><td>${esc(x.event_name)}</td><td>${esc(x.so_clients?.name)}</td><td>${dateBR(x.event_date)}</td><td><span class="badge ${stCls}">${stLabel}</span></td><td>${money(Number(x.rental_value)+Number(x.cleaning_fee)+Number(x.additional_value))}</td><td><div class="row">${write?`<button type="button" class="btn small gray" data-edit-contract="${x.id}">Editar</button>${recordDeleteButton("delete-contract",x.id)}`:""}<button type="button" class="btn small" data-doc="${x.id}">Contrato</button><button type="button" class="btn small gray" data-manual="${x.id}">Manual</button><button type="button" class="btn small gray" data-payment-plan="${x.id}">Carnê</button></div></td></tr>`}).join("")}</tbody></table></div>`:'<div class="empty">Nenhum contrato cadastrado.</div>'}<template id="clientOpts">${(cl||[]).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</template>`;
 }
 function contractDateTimeInput(v){
  if(!v)return "";
@@ -783,6 +788,10 @@ async function saveContractForm(form){
 }
 
 function canRecordPayment(){return ["admin","operator"].includes(profile?.role)}
+function canDeleteRecords(){return profile?.role==="admin"}
+function recordDeleteButton(attribute,id){
+ return canDeleteRecords()?'<button type="button" class="btn small danger" data-'+attribute+'="'+esc(id)+'">Excluir</button>':"";
+}
 function onlineStates(){
  return sb.from("so_online_checkouts").select("receivable_id,state").in("state",["preparing","open","review"]);
 }
@@ -826,7 +835,7 @@ async function receber(){
    canRecordPayment()&&(online||eligible)?'<button type="button" class="btn small" data-online-payment="'+id+'">'+(online?"Ver link":"Link de pagamento")+'</button>':"",
    canRecordPayment()&&!online&&!cancelled?'<button type="button" class="btn small'+(eligible?' gray':'')+'" data-pix="'+id+'">'+(full?"Ver pagamento":"Cobrar / confirmar")+'</button>':"",
    canRecordPayment()&&!online&&!cancelledContract?'<button type="button" class="btn small gray" data-edit-parcel="'+id+'">Editar parcela</button>':"",
-   canRecordPayment()&&!online?'<button type="button" class="btn small danger" data-delete-parcel="'+id+'">Excluir</button>':"",
+   !online?recordDeleteButton("delete-parcel",id):"",
    !online?'<button type="button" class="btn small gray" data-print-charge="'+id+'">Imprimir cobrança</button>':""
   ].join("");
   group.rows.push('<tr><td>'+dateBR(item.due_date)+'</td><td>'+money(item.amount)+'<br><small class="muted">'+esc(item.description)+'</small></td>'+
@@ -859,12 +868,12 @@ async function recebimentos(){
  const onlineReceipts=new Set((markers||[]).map(marker=>marker.payment_id));
  if(error)return `<h1>Recebimentos</h1><div class="warnbox">${esc(error.message)}</div>`;
  window.__solarPayments=data||[];
- return `<div class="top"><h1>Pagamentos</h1><button type="button" class="btn gray" id="csvPay">Exportar CSV</button></div>${(data||[]).length?`<div class="table-wrap"><table><thead><tr><th>Data</th><th>Cliente</th><th>Evento</th><th>Valor</th><th>Forma</th><th>Referência</th><th>Ações</th></tr></thead><tbody>${(data||[]).map(x=>{let cl=x.so_receivables?.so_contracts?.so_clients,ev=x.so_receivables?.so_contracts?.event_name,subj=`Solar Opará – Pagamento confirmado – ${ev||""}`,body=`Olá ${cl?.name||""},%0D%0A%0D%0AConfirmamos o recebimento de ${money(x.amount)} referente ao evento ${ev||""}.%0D%0AData: ${dtBR(x.paid_at)}.%0D%0AForma: ${x.method||"PIX"}.%0D%0A%0D%0AAtenciosamente,%0D%0ASolar Opará`;return `<tr><td>${dtBR(x.paid_at)}</td><td>${esc(cl?.name)}</td><td>${esc(ev)}</td><td>${money(x.amount)}</td><td>${esc(x.method||"PIX")}</td><td>${esc(x.reference)}</td><td><div class="row">${onlineReceipts.has(x.id)?'<span class="badge paid">Sicoob</span>':canRecordPayment()?'<button type="button" class="btn small" data-payment-edit="'+esc(x.id)+'" data-receivable="'+esc(x.receivable_id)+'">Editar</button><button type="button" class="btn small danger" data-delete-payment="'+esc(x.id)+'">Excluir</button>':""}<button type="button" class="btn small gray" data-receipt="${x.id}">Recibo</button>${cl?.email?`<a class="btn small" target="_blank" href="mailto:${encodeURIComponent(cl.email)}?subject=${encodeURIComponent(subj)}&body=${body}">E-mail</a>`:""}</div></td></tr>`}).join("")}</tbody></table></div>`:'<div class="empty">Nenhum pagamento registrado.</div>'}<dialog id="pixModal" aria-labelledby="paymentTitle"></dialog>`;
+ return `<div class="top"><h1>Pagamentos</h1><button type="button" class="btn gray" id="csvPay">Exportar CSV</button></div>${(data||[]).length?`<div class="table-wrap"><table><thead><tr><th>Data</th><th>Cliente</th><th>Evento</th><th>Valor</th><th>Forma</th><th>Referência</th><th>Ações</th></tr></thead><tbody>${(data||[]).map(x=>{let cl=x.so_receivables?.so_contracts?.so_clients,ev=x.so_receivables?.so_contracts?.event_name,subj=`Solar Opará – Pagamento confirmado – ${ev||""}`,body=`Olá ${cl?.name||""},%0D%0A%0D%0AConfirmamos o recebimento de ${money(x.amount)} referente ao evento ${ev||""}.%0D%0AData: ${dtBR(x.paid_at)}.%0D%0AForma: ${x.method||"PIX"}.%0D%0A%0D%0AAtenciosamente,%0D%0ASolar Opará`;return `<tr><td>${dtBR(x.paid_at)}</td><td>${esc(cl?.name)}</td><td>${esc(ev)}</td><td>${money(x.amount)}</td><td>${esc(x.method||"PIX")}</td><td>${esc(x.reference)}</td><td><div class="row">${onlineReceipts.has(x.id)?'<span class="badge paid">Sicoob</span>':canRecordPayment()?'<button type="button" class="btn small" data-payment-edit="'+esc(x.id)+'" data-receivable="'+esc(x.receivable_id)+'">Editar</button><button type="button" class="btn small danger" data-delete-payment="'+esc(x.id)+'">Estornar</button>':""}<button type="button" class="btn small gray" data-receipt="${x.id}">Recibo</button>${cl?.email?`<a class="btn small" target="_blank" href="mailto:${encodeURIComponent(cl.email)}?subject=${encodeURIComponent(subj)}&body=${body}">E-mail</a>`:""}</div></td></tr>`}).join("")}</tbody></table></div>`:'<div class="empty">Nenhum pagamento registrado.</div>'}<dialog id="pixModal" aria-labelledby="paymentTitle"></dialog>`;
 }
 async function despesas(){
  const records=await readRows(sb,"so_expenses","id,expense_date,description,category,amount,notes").catch(()=>null);
  window.__solarExpenses=records||[];
- return renderExpenses(records,{dateBR,esc,money},canRecordPayment());
+ return renderExpenses(records,{dateBR,esc,money},canRecordPayment(),canDeleteRecords());
 }
 function nfStatusLabel(v){
  return ({draft:"RASCUNHO",ready:"PRONTA",issued:"EMITIDA",cancelled:"CANCELADA",error:"ERRO"})[v]||String(v||"").toUpperCase();
@@ -953,7 +962,7 @@ async function nfse(){
  <div class="warnbox nf-banner"><div><b>Emissão de NFS-e — Pirapora/MG</b><br><span>Prepare os dados aqui e conclua a emissão no portal oficial quando necessário.</span></div><div class="row"><a class="btn" target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/">Emitir NFS-e</a><a class="btn gray" target="_blank" rel="noopener" href="https://www.gov.br/pt-br/servicos/consultar-nota-fiscal-de-servico-eletronica">Consultar nota</a></div></div>
  <div class="nf-kpis"><div class="card"><span>Rascunhos</span><b>${draft}</b></div><div class="card"><span>Prontas</span><b>${ready}</b></div><div class="card"><span>Emitidas</span><b>${issued}</b></div><div class="card"><span>Valor emitido</span><b>${money(issuedValue)}</b></div></div>
  <div class="card"><h2>Notas fiscais</h2>${rows.length?`<div class="table-scroll"><table><thead><tr><th>Evento</th><th>Cliente</th><th>Data</th><th>Valor</th><th>Status</th><th>Número / chave</th><th>Ações</th></tr></thead><tbody>
- ${rows.map(x=>{const c=x.so_contracts||{},cl=c.so_clients||{},amount=x.amount??nfContractTotal(c),competence=x.competence_date||c.event_date||"";return `<tr><td><b>${esc(c.event_name||"—")}</b></td><td>${esc(cl.name||"—")}<br><span class="muted">${esc(cl.document||"CPF/CNPJ não informado")}</span></td><td>${dateBR(competence)}</td><td>${money(amount)}</td><td><span class="badge ${nfStatusClass(x.status)}">${nfStatusLabel(x.status)}</span></td><td><span class="nf-num">${esc(x.nfse_number||x.number_key||"—")}</span>${x.access_key?`<br><span class="muted nf-num">${esc(x.access_key)}</span>`:""}</td><td><div class="nf-actions">${x.status!=="issued"?`${write?`<button class="btn small gray" data-nf-edit="${x.id}">Editar</button>`:""}<button class="btn small gray" data-nf-copy="${x.id}">Copiar</button><a class="btn small" target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/">Emitir</a>${write?`<button class="btn small" data-nf-issue="${x.id}">Registrar</button>`:""}`:`${write?`<button class="btn small gray" data-nf-issue="${x.id}">Editar</button>`:""}<a class="btn small gray" target="_blank" rel="noopener" href="https://www.gov.br/pt-br/servicos/consultar-nota-fiscal-de-servico-eletronica">Consultar</a>`}${write?`<button class="btn small danger" data-nf-delete="${x.id}">Excluir</button>`:""}</div></td></tr>`}).join("")}</tbody></table></div>`:'<div class="empty">Nenhuma NFS-e cadastrada.</div>'}</div>
+ ${rows.map(x=>{const c=x.so_contracts||{},cl=c.so_clients||{},amount=x.amount??nfContractTotal(c),competence=x.competence_date||c.event_date||"";return `<tr><td><b>${esc(c.event_name||"—")}</b></td><td>${esc(cl.name||"—")}<br><span class="muted">${esc(cl.document||"CPF/CNPJ não informado")}</span></td><td>${dateBR(competence)}</td><td>${money(amount)}</td><td><span class="badge ${nfStatusClass(x.status)}">${nfStatusLabel(x.status)}</span></td><td><span class="nf-num">${esc(x.nfse_number||x.number_key||"—")}</span>${x.access_key?`<br><span class="muted nf-num">${esc(x.access_key)}</span>`:""}</td><td><div class="nf-actions">${x.status!=="issued"?`${write?`<button class="btn small gray" data-nf-edit="${x.id}">Editar</button>`:""}<button class="btn small gray" data-nf-copy="${x.id}">Copiar</button><a class="btn small" target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/">Emitir</a>${write?`<button class="btn small" data-nf-issue="${x.id}">Registrar</button>`:""}`:`${write?`<button class="btn small gray" data-nf-issue="${x.id}">Editar</button>`:""}<a class="btn small gray" target="_blank" rel="noopener" href="https://www.gov.br/pt-br/servicos/consultar-nota-fiscal-de-servico-eletronica">Consultar</a>`}${write?`${recordDeleteButton("nf-delete",x.id)}`:""}</div></td></tr>`}).join("")}</tbody></table></div>`:'<div class="empty">Nenhuma NFS-e cadastrada.</div>'}</div>
  <div id="nfForm"></div>`;
 }
 async function usuarios(){
@@ -971,7 +980,8 @@ async function usuarios(){
 }
 async function auditoria(){
  if(profile.role!=="admin")return `<h1>Histórico</h1><div class=warnbox>Acesso exclusivo da administração.</div>`;
- const {data}=await sb.from("so_audit").select("*").order("created_at",{ascending:false}).limit(200);
+ const {data,error}=await sb.from("so_audit").select("*").order("created_at",{ascending:false}).order("id",{ascending:false}).limit(200);
+ if(error)return '<h1>Histórico</h1><div class="warnbox">Não foi possível carregar o histórico.</div>';
  const actionLabel=v=>({
   create:"Criado",update:"Atualizado",delete:"Excluído",reverse_payment:"Estornado / excluído",
   issue:"Nota emitida",confirm_payment:"Pagamento confirmado",approve:"Aprovado",reject:"Recusado / cancelado",
@@ -1221,7 +1231,7 @@ function bindPage(){
   if(!confirm(`Apagar o contrato "${c?.event_name||""}" e todas as parcelas, pagamentos e NFS-e vinculados?`))return;
   b.disabled=true;
   try{
-   await deleteContractWithAudit({client:sb,audit,contractId:id});
+   await deleteContract({client:sb,contractId:id});
    toast("Contrato apagado.");
    await render();
   }catch(err){b.disabled=false;toast(err?.message||String(err))}
@@ -1229,17 +1239,19 @@ function bindPage(){
  document.querySelectorAll("[data-book-edit]").forEach(b=>b.onclick=()=>{
   const req=(window.__solarBookingRequests||[]).find(x=>String(x.id)===String(b.dataset.bookEdit));
   if(!req)return toast("Solicitação não encontrada");
+  const eventTypes=["Casamento","Celebração","Evento social","Evento corporativo","Outro"];
+  const eventOpts=eventTypes.map(type=>'<option'+(type===req.event_type?" selected":"")+'>'+esc(type)+'</option>').join("");
   const statusOpts=[["new","Nova"],["approved","Aprovada"],["rejected","Recusada"],["converted","Contrato"]].map(([v,l])=>`<option value="${v}"${req.status===v?" selected":""}>${l}</option>`).join("");
   openCrudDialog({
    title:"Editar solicitação",
    fieldsHtml:`<label>Nome<input name="name" required value="${esc(req.name||"")}"></label>
-    <label>E-mail<input type="email" name="email" value="${esc(req.email||"")}"></label>
-    <label>Telefone<input name="phone" value="${esc(req.phone||"")}"></label>
-    <label>Evento<input name="event_type" required value="${esc(req.event_type||"")}"></label>
+    <label>E-mail<input type="email" name="email" required value="${esc(req.email||"")}"></label>
+    <label>Telefone<input name="phone" required value="${esc(req.phone||"")}"></label>
+    <label>Evento<select name="event_type" required>${eventOpts}</select></label>
     <label>Data desejada<input type="date" name="event_date" required value="${esc(req.event_date||"")}"></label>
-    <label>Convidados<input type="number" min="0" name="guest_count" value="${esc(req.guest_count??"")}"></label>
+    <label>Convidados<input type="number" min="1" max="5000" name="guest_count" value="${esc(req.guest_count??"")}"></label>
     <label>Status<select name="status">${statusOpts}</select></label>
-    <label class="full">Mensagem<textarea name="message">${esc(req.message||"")}</textarea></label>`,
+    <label class="full">Mensagem<textarea name="message" maxlength="2000">${esc(req.message||"")}</textarea></label>`,
    onSubmit:async f=>{
     const values={
      name:String(f.get("name")||"").trim(),
@@ -1252,7 +1264,8 @@ function bindPage(){
      message:String(f.get("message")||"").trim()||null,
      updated_at:new Date().toISOString()
     };
-    if(!values.name||!values.event_type||!values.event_date)throw Error("Preencha nome, evento e data desejada.");
+    if(values.name.length<2||!values.event_type||!values.event_date)throw Error("Preencha nome, evento e data desejada.");
+    if(!values.email||!values.phone||!/^\d{10,15}$/.test(values.phone.replace(/\D/g,"")))throw Error("Informe um e-mail e um telefone válidos.");
     await updateEntityWithAudit({client:sb,audit,table:"so_booking_requests",entity:"booking_request",id:req.id,values,previous:{name:req.name,event_type:req.event_type,event_date:req.event_date,status:req.status}});
     toast("Solicitação atualizada.");
     await render();
@@ -1348,7 +1361,7 @@ function bindPage(){
   if(!confirm(`Excluir o cliente "${cl.name}"?`))return;
   b.disabled=true;
   try{
-   await deleteClientWithAudit({client:sb,audit,clientId:cl.id,cascadeContracts:false});
+   await deleteClient({client:sb,clientId:cl.id,cascadeContracts:false});
    toast("Cliente excluído.");
    await render();
   }catch(err){
@@ -1356,7 +1369,7 @@ function bindPage(){
    if(/contrato\(s\) vinculado\(s\)/i.test(msg)){
     if(confirm(`${msg}\n\nDeseja excluir o cliente E TODOS os contratos, parcelas, pagamentos e notas vinculados?`)){
      try{
-      await deleteClientWithAudit({client:sb,audit,clientId:cl.id,cascadeContracts:true});
+      await deleteClient({client:sb,clientId:cl.id,cascadeContracts:true});
       toast("Cliente e contratos vinculados excluídos.");
       await render();
       return;
@@ -1392,7 +1405,7 @@ function bindPage(){
   if(!confirm(`Apagar o contrato "${item.event_name}" (${dateBR(item.event_date)}) e todas as parcelas, pagamentos e NFS-e vinculados?`))return;
   b.disabled=true;
   try{
-   await deleteContractWithAudit({client:sb,audit,contractId:id});
+   await deleteContract({client:sb,contractId:id});
    toast("Contrato apagado.");
    await render();
   }catch(err){b.disabled=false;toast(err?.message||String(err))}
@@ -1426,7 +1439,7 @@ function bindPage(){
   if(!confirm("Excluir esta parcela? Se houver pagamentos manuais vinculados, eles também serão removidos."))return;
   b.disabled=true;
   try{
-   await deleteReceivableWithAudit({client:sb,audit,receivableId:rid});
+   await deleteReceivable({client:sb,receivableId:rid});
    toast("Parcela excluída.");
    await render();
   }catch(err){b.disabled=false;toast(err?.message||String(err))}
@@ -1476,7 +1489,7 @@ function bindPage(){
     <label>Aba / origem<input name="source_sheet" value="${esc(ev.source_sheet||"")}"></label>
     <label class="full">Descrição<textarea name="description" required>${esc(ev.description||"")}</textarea></label>`,
    onSubmit:async f=>{
-    const values={event_date:String(f.get("event_date")||""),source_sheet:String(f.get("source_sheet")||"").trim()||null,description:String(f.get("description")||"").trim()};
+    const values={event_date:String(f.get("event_date")||""),source_sheet:String(f.get("source_sheet")||"").trim()||"Manual",description:String(f.get("description")||"").trim()};
     if(!values.event_date||!values.description)throw Error("Informe data e descrição.");
     await updateEntityWithAudit({client:sb,audit,table:"so_legacy_events",entity:"legacy_event",id:ev.id,values,previous:{event_date:ev.event_date,description:ev.description,source_sheet:ev.source_sheet}});
     toast("Compromisso atualizado.");
@@ -1520,7 +1533,7 @@ function bindPage(){
    fieldsHtml:`<label class="full">Aba / origem<input name="source_sheet" value="${esc(note.source_sheet||"")}"></label>
     <label class="full">Anotação<textarea name="note_text" required>${esc(note.note_text||"")}</textarea></label>`,
    onSubmit:async f=>{
-    const values={source_sheet:String(f.get("source_sheet")||"").trim()||null,note_text:String(f.get("note_text")||"").trim()};
+    const values={source_sheet:String(f.get("source_sheet")||"").trim()||"Manual",note_text:String(f.get("note_text")||"").trim()};
     if(!values.note_text)throw Error("Informe o texto da anotação.");
     await updateEntityWithAudit({client:sb,audit,table:"so_legacy_notes",entity:"legacy_note",id:note.id,values,previous:{note_text:note.note_text,source_sheet:note.source_sheet}});
     toast("Anotação atualizada.");
@@ -1546,9 +1559,11 @@ function bindPage(){
  const expenses=$(".expense-page");
  if(expenses)bindExpenses(expenses,{client:sb,audit,notify:toast,refresh:render,records:window.__solarExpenses||[]});
  if($("#newNfse"))$("#newNfse").onclick=async()=>{
-  const {data:contracts,error}=await sb.from("so_contracts").select("id,event_name,event_date,rental_value,cleaning_fee,additional_value,so_clients(name)").neq("status","cancelled").order("event_date",{ascending:false});
+  const {data:available,error}=await sb.from("so_contracts").select("id,event_name,event_date,rental_value,cleaning_fee,additional_value,so_clients(name),so_nfse(id)").neq("status","cancelled").order("event_date",{ascending:false});
   if(error)return toast("Não foi possível carregar os contratos.");
-  if(!contracts?.length)return toast("Cadastre um contrato antes de criar uma NFS-e.");
+  if(!available?.length)return toast("Cadastre um contrato antes de criar uma NFS-e.");
+  const contracts=available.filter(c=>Array.isArray(c.so_nfse)?!c.so_nfse.length:!c.so_nfse);
+  if(!contracts.length)return toast("Os contratos já têm NFS-e. Use Editar na nota existente.");
   const opts=contracts.map(c=>`<option value="${esc(c.id)}">${esc([c.so_clients?.name,c.event_name,dateBR(c.event_date)].filter(Boolean).join(" · "))}</option>`).join("");
   openCrudDialog({
    title:"Nova NFS-e",
@@ -1576,6 +1591,13 @@ function bindPage(){
     await render();
    }
   });
+  const form=$("#crudForm");
+  if(form?.elements.contract_id)form.elements.contract_id.onchange=e=>{
+   const contract=contracts.find(c=>c.id===e.target.value);
+   if(!contract)return;
+   form.elements.competence_date.value=contract.event_date||saoPauloDay.format(new Date());
+   form.elements.amount.value=nfContractTotal(contract).toFixed(2);
+  };
  };
  document.querySelectorAll("[data-nf-edit]").forEach(b=>b.onclick=()=>{
   const n=(window.__solarNfse||[]).find(x=>String(x.id)===String(b.dataset.nfEdit));if(!n)return toast("NFS-e não encontrada");

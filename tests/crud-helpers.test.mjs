@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createReceivableWithAudit,
-  deleteClientWithAudit,
-  deleteContractWithAudit,
+  deleteClient,
+  deleteContract,
   deleteEntityWithAudit,
-  deleteReceivableWithAudit,
+  deleteReceivable,
   reverseOrDeletePaymentWithAudit,
   updateEntityWithAudit,
   validateNewReceivable,
@@ -105,80 +105,55 @@ test("createReceivableWithAudit inserts pending receivable with txid and records
   assert.equal(audits[0][1], "receivable");
 });
 
-test("deleteReceivableWithAudit removes manual payments and receivable and logs audit", async () => {
+test("deletes a parcel or contract through a single parent-row operation", async () => {
   const db = createFakeDb({
-    so_receivables: [{ id: "rec-1", contract_id: "ctr-1", description: "P1", amount: 500, due_date: "2026-01-10", status: "paid" }],
-    so_payments: [{ id: "pay-1", receivable_id: "rec-1", amount: 500, reversed: false }],
-    so_online_checkouts: [],
-  });
-  const audits = [];
-  const res = await deleteReceivableWithAudit({
-    client: db,
-    audit: async (...args) => audits.push(args),
-    receivableId: "rec-1",
+    so_receivables: [{ id: "rec-1" }],
+    so_contracts: [{ id: "ctr-1" }],
   });
 
-  assert.equal(res.ok, true);
-  assert.equal(res.deletedPayments, 1);
-  assert.equal(db.tables.so_payments.length, 0);
-  assert.equal(db.tables.so_receivables.length, 0);
-  assert.equal(audits[0][0], "delete");
-  assert.equal(audits[0][1], "receivable");
+  await deleteReceivable({ client: db, receivableId: "rec-1" });
+  await deleteContract({ client: db, contractId: "ctr-1" });
+  assert.deepEqual(db.tables.so_receivables, []);
+  assert.deepEqual(db.tables.so_contracts, []);
+  await assert.rejects(() => deleteContract({ client: db, contractId: "ctr-1" }), /sem permissão/);
 });
 
-test("deleteContractWithAudit deletes dependencies and blocks contracts with online checkouts", async () => {
-  const db = createFakeDb({
-    so_contracts: [
-      { id: "ctr-1", client_id: "cli-1", event_name: "Casamento", event_date: "2026-10-10", rental_value: 1000, cleaning_fee: 100, additional_value: 0, status: "active" },
-      { id: "ctr-2", client_id: "cli-1", event_name: "Formatura", event_date: "2026-11-10", rental_value: 2000, cleaning_fee: 0, additional_value: 0, status: "active" },
-    ],
-    so_receivables: [
-      { id: "rec-1", contract_id: "ctr-1", amount: 1100, description: "P1" },
-      { id: "rec-2", contract_id: "ctr-2", amount: 2000, description: "P1" },
-    ],
-    so_payments: [{ id: "pay-1", receivable_id: "rec-1", amount: 500 }],
-    so_nfse: [{ id: "nf-1", contract_id: "ctr-1", status: "draft" }],
-    so_online_checkouts: [{ receivable_id: "rec-2", state: "paid" }],
-  });
-  const audits = [];
-
-  const res = await deleteContractWithAudit({ client: db, audit: async (...a) => audits.push(a), contractId: "ctr-1" });
-  assert.equal(res.ok, true);
-  assert.equal(db.tables.so_contracts.length, 1);
-  assert.equal(db.tables.so_payments.length, 0);
-  assert.equal(db.tables.so_nfse.length, 0);
-  assert.equal(audits[0][0], "delete");
-  assert.equal(audits[0][1], "contract");
-
-  await assert.rejects(
-    () => deleteContractWithAudit({ client: db, audit: async () => {}, contractId: "ctr-2" }),
-    /cobrança online Sicoob/,
-  );
+test("reports the online checkout foreign key without attempting a partial delete", async () => {
+  const db = {
+    from(table) {
+      assert.equal(table, "so_contracts");
+      return {
+        delete() { return this; },
+        eq() { return this; },
+        select() {
+          return Promise.resolve({
+            data: null,
+            error: { code: "23503", message: 'violates foreign key constraint on table "so_online_checkouts"' },
+          });
+        },
+      };
+    },
+  };
+  await assert.rejects(() => deleteContract({ client: db, contractId: "ctr-1" }), /Sicoob/);
 });
 
-test("deleteClientWithAudit requires cascadeContracts when contracts exist and audits deletion", async () => {
-  const db = createFakeDb({
-    so_clients: [{ id: "cli-1", name: "Maria", document: "123", email: "m@test.com", phone: "999" }],
-    so_contracts: [{ id: "ctr-1", client_id: "cli-1", event_name: "Festa", event_date: "2026-08-01", rental_value: 500, cleaning_fee: 0, additional_value: 0 }],
-    so_receivables: [{ id: "rec-1", contract_id: "ctr-1", amount: 500, description: "Única" }],
-    so_payments: [],
-    so_nfse: [],
-    so_online_checkouts: [],
-  });
-  const audits = [];
+test("delegates client and contract deletion to the database with explicit confirmation", async () => {
+  const calls = [];
+  const db = {
+    async rpc(name, args) {
+      calls.push([name, args]);
+      return args.p_cascade_contracts
+        ? { error: null }
+        : { error: { message: "Este cliente possui 1 contrato(s) vinculado(s)." } };
+    },
+  };
 
-  await assert.rejects(
-    () => deleteClientWithAudit({ client: db, audit: async () => {}, clientId: "cli-1", cascadeContracts: false }),
-    /contrato\(s\) vinculado/,
-  );
-
-  const res = await deleteClientWithAudit({ client: db, audit: async (...a) => audits.push(a), clientId: "cli-1", cascadeContracts: true });
-  assert.equal(res.ok, true);
-  assert.equal(res.deletedContracts, 1);
-  assert.equal(db.tables.so_clients.length, 0);
-  assert.equal(db.tables.so_contracts.length, 0);
-  assert.equal(audits.some(a => a[0] === "delete" && a[1] === "contract"), true);
-  assert.equal(audits.some(a => a[0] === "delete" && a[1] === "client"), true);
+  await assert.rejects(() => deleteClient({ client: db, clientId: "cli-1" }), /contrato\(s\) vinculado/);
+  await deleteClient({ client: db, clientId: "cli-1", cascadeContracts: true });
+  assert.deepEqual(calls, [
+    ["so_delete_client", { p_client_id: "cli-1", p_cascade_contracts: false }],
+    ["so_delete_client", { p_client_id: "cli-1", p_cascade_contracts: true }],
+  ]);
 });
 
 test("reverseOrDeletePaymentWithAudit reverses via RPC or falls back to delete and updates receivable status", async () => {

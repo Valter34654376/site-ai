@@ -19,7 +19,7 @@ function expenseForm() {
   </dialog>`;
 }
 
-function expenseLedger(records, { dateBR, esc, money }, canWrite) {
+function expenseLedger(records, { dateBR, esc, money }, canWrite, canDelete) {
   const cents = records.reduce((sum, row) => sum + Math.round(Number(row.amount) * 100), 0);
   const count = `${records.length.toLocaleString("pt-BR")} ${records.length === 1 ? "lançamento" : "lançamentos"}`;
   const summary = `<div class="expense-summary">
@@ -51,7 +51,7 @@ function expenseLedger(records, { dateBR, esc, money }, canWrite) {
           <strong class="expense-amount">${money(item.amount)}</strong>
           ${canWrite ? `<div class="expense-row-actions">
             <button type="button" class="expense-button expense-secondary expense-small" data-edit-expense="${esc(item.id)}">Editar</button>
-            <button type="button" class="expense-button expense-danger expense-small" data-delete-expense="${esc(item.id)}">Excluir</button>
+            ${canDelete ? `<button type="button" class="expense-button expense-danger expense-small" data-delete-expense="${esc(item.id)}">Excluir</button>` : ""}
           </div>` : ""}
         </div>
       </li>`).join("")}
@@ -59,13 +59,13 @@ function expenseLedger(records, { dateBR, esc, money }, canWrite) {
   </section>`;
 }
 
-export function renderExpenses(records, format, canWrite) {
+export function renderExpenses(records, format, canWrite, canDelete = canWrite) {
   return `<section class="expense-page" aria-labelledby="expense-page-title">
     <header class="expense-page-header">
       <h1 id="expense-page-title">Despesas</h1>
       ${canWrite ? '<button type="button" class="expense-button expense-primary" id="newExpense" aria-haspopup="dialog"><span aria-hidden="true">+</span> Nova despesa</button>' : ""}
     </header>
-    ${records ? expenseLedger(records, format, canWrite) : `<section class="expense-card expense-empty" aria-labelledby="expense-error-title">
+    ${records ? expenseLedger(records, format, canWrite, canDelete) : `<section class="expense-card expense-empty" aria-labelledby="expense-error-title">
       <h2 id="expense-error-title">Não foi possível carregar as despesas</h2>
       <button type="button" class="expense-button expense-secondary" data-retry-expenses>Tentar novamente</button>
     </section>`}
