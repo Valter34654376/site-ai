@@ -31,6 +31,7 @@ h1,h2,h3{font-family:'Playfair Display',serif;margin-top:0;color:#24231f}h1{font
 .metric{position:relative;overflow:hidden;padding:20px;min-height:128px;display:flex;flex-direction:column;justify-content:center}.metric:before{content:"";position:absolute;inset:0 auto 0 0;width:4px;background:linear-gradient(var(--gold-2),var(--gold))}.metric span{font-size:12px;color:var(--muted);font-weight:600}.metric b{display:block;font-family:'Inter',Arial,sans-serif;font-size:28px;line-height:1.1;margin-top:8px;color:#22211d;font-weight:700;letter-spacing:-.5px;font-variant-numeric:tabular-nums lining-nums}.metric small{display:block;margin-top:6px;color:#9a968d;font-size:11px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:10px;padding:10px 14px;background:#c48627;box-shadow:none;color:white;text-decoration:none;cursor:pointer;font-weight:700;transition:.18s ease}
 .btn:hover{transform:translateY(-1px);filter:brightness(1.04)}.btn.gray{background:#53524e;box-shadow:none}.btn.danger{background:var(--danger);box-shadow:none}.btn.small{padding:7px 10px;font-size:12px}
+.record-primary-action{margin-top:6px}
 table{width:100%;max-width:100%;border-collapse:separate;border-spacing:0;background:white;border:1px solid var(--line);border-radius:12px;box-shadow:none;display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
 th,td{padding:12px 14px;border-bottom:1px solid #eee9e0;text-align:left;font-size:13px;vertical-align:middle;line-height:1.4}th{background:#fbf8f2;color:#716d64;font-size:10px;text-transform:uppercase;letter-spacing:.75px;font-weight:800;white-space:nowrap;position:sticky;top:0;z-index:1}tbody tr:hover td{background:#fffcf6}tr:last-child td{border-bottom:0}
 label{display:block;font-size:12px;font-weight:700;margin-bottom:8px;color:#53504a;min-width:0}input,select,textarea{width:100%;min-width:0;padding:11px 12px;border:1px solid #d9d3c9;border-radius:10px;margin-top:5px;background:#fff;outline:none;transition:.18s;color:#24231f}input:focus,select:focus,textarea:focus{border-color:#cf9a47;box-shadow:0 0 0 3px rgba(207,154,71,.12)}
@@ -327,11 +328,22 @@ async function render(){
  }
 }
 async function clientes(){
- const {data,error}=await sb.from("so_clients").select("*").order("created_at",{ascending:false});
- if(error)return `<div class="top"><h1>Clientes</h1></div><div class="warnbox">${esc(error.message)}</div>`;
- window.__solarClients=data||[];
+ let clients;
+ try{
+  clients=await readRows(sb,"so_clients","id,name,document,phone,email,address,notes,created_at");
+ }catch(error){
+  return `<div class="top"><h1>Clientes</h1></div><div class="warnbox">${esc(error.message)}</div>`;
+ }
+ clients.sort((a,b)=>String(b.created_at||"").localeCompare(String(a.created_at||"")));
+ window.__solarClients=clients;
  const write=canRecordPayment();
- return `<div class="top"><h1>Clientes</h1>${write?'<button type="button" class="btn" id="newClient">+ Novo cliente</button>':""}</div><div id="clientForm"></div>${(data||[]).length?`<div class="table-wrap"><table><thead><tr><th>Nome</th><th>CPF/CNPJ</th><th>Telefone</th><th>E-mail</th><th>Ações</th></tr></thead><tbody>${(data||[]).map(x=>`<tr><td><b>${esc(x.name)}</b>${x.address?`<br><small class="muted">${esc(x.address)}</small>`:""}</td><td>${esc(x.document)}</td><td>${esc(x.phone)}</td><td>${esc(x.email)}</td><td><div class="row">${write?`<button type="button" class="btn small gray" data-edit-client="${esc(x.id)}">Editar</button>${recordDeleteButton("delete-client",x.id)}`:""}${x.email?`<a class="btn small gray" href="mailto:${encodeURIComponent(x.email)}?subject=${encodeURIComponent("Solar Opará")}" target="_blank">E-mail</a>`:""}</div></td></tr>`).join("")}</tbody></table></div>`:'<div class="empty">Nenhum cliente cadastrado.</div>'}`;
+ return `<div class="top"><h1>Clientes</h1>${write?'<button type="button" class="btn" id="newClient">+ Novo cliente</button>':""}</div><div id="clientForm"></div>
+  ${clients.length?`<div class="table-wrap"><table><thead><tr><th>Nome</th><th>CPF/CNPJ</th><th>Telefone</th><th>E-mail</th><th>Ações</th></tr></thead><tbody>${clients.map(x=>`<tr>
+   <td><b>${esc(x.name)}</b>${x.address?`<br><small class="muted">${esc(x.address)}</small>`:""}
+    ${write?`<div class="row record-primary-action"><button type="button" class="btn small" data-edit-client="${esc(x.id)}" aria-label="Editar cliente ${esc(x.name)}">Editar cliente</button></div>`:""}</td>
+   <td>${esc(x.document)}</td><td>${esc(x.phone)}</td><td>${esc(x.email)}</td>
+   <td><div class="row">${recordDeleteButton("delete-client",x.id)}${x.email?`<a class="btn small gray" href="mailto:${encodeURIComponent(x.email)}?subject=${encodeURIComponent("Solar Opará")}" target="_blank">E-mail</a>`:""}</div></td>
+  </tr>`).join("")}</tbody></table></div>`:'<div class="empty">Nenhum cliente cadastrado.</div>'}`;
 }
 function clientForm(){return `<div class="card"><div class="top"><div><h2>Novo cliente</h2></div><button type="button" class="btn gray" data-cancel-client>Cancelar</button></div><form id="cf" class="form"><label>Nome/Razão social<input name="name" required></label><label>CPF/CNPJ<input name="document"></label><label>Telefone<input name="phone"></label><label>E-mail<input type="email" name="email"></label><label class="full">Endereço<input name="address"></label><label class="full">Observações<textarea name="notes"></textarea></label><div class="full row"><button type="submit" class="btn">Salvar cliente</button><button type="button" class="btn gray" data-cancel-client>Cancelar</button></div></form></div>`}
 async function ensureAgendaXLSX(){
@@ -669,7 +681,6 @@ function contractForm(data=null,dueDate="",installments=1,entry=null){
  <label>Valor da entrada (R$)<input type=number step=.01 min=0 inputmode=decimal name=entry_amount placeholder="0,00" value="${v(entry?.amount)}"></label>
  <label>Vencimento da entrada<input type=date name=entry_due_date value="${v(entry?.due_date)}"></label>
  <label data-balance-due>Primeiro vencimento do saldo<input type=date name=due_date value="${v(dueDate||data?.event_date||"")}"></label>
- <p class="full muted" data-contract-balance role="status"></p>
  <label class=full>Serviços adicionais<input name=additional_services value="${v(data?.additional_services)}"></label>
  <label class=full>Caução/garantia<input name=guarantee_text value="${v(data?.guarantee_text)}"></label>
  <label>Forma de pagamento<select name=payment_terms>${paymentOptions}</select></label>
@@ -686,7 +697,6 @@ function bindPaymentPlan(form){
  const method=form.elements.payment_terms,parts=form.elements.installment_count;
  const entry=form.elements.entry_amount,entryDate=form.elements.entry_due_date;
  const balanceDue=form.elements.due_date;
- const summary=form.querySelector("[data-contract-balance]");
  const sync=()=>{
   const total=["rental_value","cleaning_fee","additional_value"].reduce(
    (cents,field)=>cents+Math.round(Number(form.elements[field].value||0)*100),0);
@@ -705,8 +715,6 @@ function bindPaymentPlan(form){
   parts.options[0].disabled=needsTwo;
   if(!parcelled)parts.value="1";
   else if(needsTwo&&parts.value==="1")parts.value="2";
-  const text="Total "+money(total/100)+" · Entrada "+money(entryCents/100)+" · Saldo "+money(Math.max(0,total-entryCents)/100);
-  if(summary.textContent!==text)summary.textContent=text;
  };
  form.addEventListener("input",sync);
  form.addEventListener("change",sync);
@@ -831,14 +839,15 @@ async function receber(){
   const online=protectedReceivables.has(item.id);
   const eligible=canRecordPayment()&&!full&&!cancelled&&total>paid&&["active","completed"].includes(item.so_contracts?.status);
   const id=esc(item.id);
+  const openParcel=canRecordPayment()&&!online&&!cancelled?
+   '<div class="row record-primary-action"><button type="button" class="btn small gray" data-pix="'+id+'">Abrir parcela</button></div>':"";
   const actions=[
    canRecordPayment()&&(online||eligible)?'<button type="button" class="btn small" data-online-payment="'+id+'">'+(online?"Ver link":"Link de pagamento")+'</button>':"",
-   canRecordPayment()&&!online&&!cancelled?'<button type="button" class="btn small'+(eligible?' gray':'')+'" data-pix="'+id+'">'+(full?"Ver pagamento":"Cobrar / confirmar")+'</button>':"",
    canRecordPayment()&&!online&&!cancelledContract?'<button type="button" class="btn small gray" data-edit-parcel="'+id+'">Editar parcela</button>':"",
    !online?recordDeleteButton("delete-parcel",id):"",
    !online?'<button type="button" class="btn small gray" data-print-charge="'+id+'">Imprimir cobrança</button>':""
   ].join("");
-  group.rows.push('<tr><td>'+dateBR(item.due_date)+'</td><td>'+money(item.amount)+'<br><small class="muted">'+esc(item.description)+'</small></td>'+
+  group.rows.push('<tr><td>'+dateBR(item.due_date)+'</td><td>'+money(item.amount)+'<br><small class="muted">'+esc(item.description)+'</small>'+openParcel+'</td>'+
    '<td>'+esc(item.so_contracts?.payment_terms||"PIX")+'</td><td><span class="badge '+cls+'">'+label+'</span>'+
    (partial?'<br><small class="muted">Recebido '+money(paid/100)+'</small>':"")+
    (online?'<br><small class="muted">Cobrança online</small>':"")+'</td><td><div class="row">'+actions+'</div></td></tr>');
@@ -997,6 +1006,10 @@ async function auditoria(){
 
 function emv(i,v){return i+String(v.length).padStart(2,"0")+v}function crc(s){let c=65535;for(const h of s){c^=h.charCodeAt(0)<<8;for(let i=0;i<8;i++)c=(c&32768)?((c<<1)^4129)&65535:(c<<1)&65535}return c.toString(16).toUpperCase().padStart(4,"0")}
 function pixPayload(amount,tx){const ma=emv("00","br.gov.bcb.pix")+emv("01",PIX);let p=emv("00","01")+emv("26",ma)+emv("52","0000")+emv("53","986")+emv("54",Number(amount).toFixed(2))+emv("58","BR")+emv("59","SOLAR OPARA")+emv("60","PIRAPORA")+emv("62",emv("05",tx.slice(0,25)))+"6304";return p+crc(p)}
+function openParcelEditor(receivableId){
+ if(!canRecordPayment())return;
+ return openEditParcelModal($("#parcelModal"),receivableId,{client:sb,audit,esc,money,toast,refresh:render});
+}
 async function openPix(rid,paymentId){
  if(!canRecordPayment())return;
  const dialog=$("#pixModal");
@@ -1005,7 +1018,7 @@ async function openPix(rid,paymentId){
  dialog.querySelector("[data-close-payment]").onclick=()=>dialog.close();
  dialog.showModal();
  const [{data:r,error:recErr},{data:p,error:payErr},{data:activeLinks}]=await Promise.all([
-  sb.from("so_receivables").select("*,so_contracts(event_name,payment_terms,so_clients(name,email))").eq("id",rid).single(),
+  sb.from("so_receivables").select("*,so_contracts(event_name,payment_terms,status,so_clients(name,email))").eq("id",rid).single(),
   sb.from("so_payments").select("*").eq("receivable_id",rid).eq("reversed",false),
   onlineStates().eq("receivable_id",rid)
  ]);
@@ -1020,6 +1033,7 @@ async function openPix(rid,paymentId){
   dialog.querySelector("h2").textContent=recErr?.message||payErr?.message||"Pagamento ou cobrança não encontrado.";
   return;
  }
+ const canEditParcel=route==="receber"&&!payment&&r.so_contracts?.status!=="cancelled";
  const paid=(p||[]).filter(x=>x.id!==paymentId).reduce((a,x)=>a+Math.round(Number(x.amount)*100),0);
  const total=Math.round(Number(r.amount)*100);
  const balance=Math.max(0,total-paid);
@@ -1045,8 +1059,11 @@ async function openPix(rid,paymentId){
   '<p><b>Evento:</b> '+esc(r.so_contracts?.event_name)+'</p>'+
   '<p><b>Vencimento:</b> '+dateBR(r.due_date)+'</p>'+
   '<p><b>Parcela:</b> '+money(r.amount)+' · <b>'+ (payment?"Valor disponível para este pagamento":"Saldo") +':</b> '+money(balance/100)+'</p>'+
+  (canEditParcel?'<div class="row"><button type="button" class="btn gray" data-open-parcel-editor>Editar parcela</button></div>':"")+
   fields+(!payment&&pix&&balance>0?'<details><summary>Mostrar QR Code Pix para cobrar</summary><div data-payment-qr></div></details>':"");
  dialog.querySelector("[data-close-payment]").onclick=()=>dialog.close();
+ const editParcel=dialog.querySelector("[data-open-parcel-editor]");
+ if(editParcel)editParcel.onclick=()=>{dialog.close();openParcelEditor(rid)};
  const qrBox=dialog.querySelector("[data-payment-qr]");
  if(qrBox)qrBox.parentElement.ontoggle=async()=>{
   if(!qrBox.parentElement.open||qrBox.textContent)return;
@@ -1068,6 +1085,7 @@ async function openPix(rid,paymentId){
   const submit=form.querySelector('[type="submit"]');
   const cancel=form.querySelector("[data-close-payment]");
   submit.disabled=cancel.disabled=true;
+  if(editParcel)editParcel.disabled=true;
   dialog.oncancel=e=>e.preventDefault();
   errorBox.hidden=true;
   let saved=false;
@@ -1090,7 +1108,7 @@ async function openPix(rid,paymentId){
    await audit(payment?"update":"confirm_payment","payment",row.id,{amount,method,receivable_id:rid});
    toast(payment?"Pagamento atualizado.":"Pagamento confirmado e registrado como "+method+".");
   }catch(err){
-   if(!saved){showError(err.message||String(err));submit.disabled=cancel.disabled=false;dialog.oncancel=null;return}
+   if(!saved){showError(err.message||String(err));submit.disabled=cancel.disabled=false;if(editParcel)editParcel.disabled=false;dialog.oncancel=null;return}
    toast("Pagamento salvo. Não foi possível concluir a atualização da cobrança ou do histórico: "+err.message);
   }
   dialog.close();
@@ -1335,7 +1353,7 @@ function bindPage(){
    title:"Editar cliente",
    fieldsHtml:`<label>Nome/Razão social<input name="name" required value="${esc(cl.name||"")}"></label>
     <label>CPF/CNPJ<input name="document" value="${esc(cl.document||"")}"></label>
-    <label>Telefone<input name="phone" value="${esc(cl.phone||"")}"></label>
+    <label>Telefone<input type="tel" name="phone" value="${esc(cl.phone||"")}"></label>
     <label>E-mail<input type="email" name="email" value="${esc(cl.email||"")}"></label>
     <label class="full">Endereço<input name="address" value="${esc(cl.address||"")}"></label>
     <label class="full">Observações<textarea name="notes">${esc(cl.notes||"")}</textarea></label>`,
@@ -1555,7 +1573,7 @@ function bindPage(){
 
  document.querySelectorAll("[data-doc]").forEach(b=>b.onclick=()=>showDoc(b.dataset.doc,false));document.querySelectorAll("[data-manual]").forEach(b=>b.onclick=()=>showDoc(b.dataset.manual,true));document.querySelectorAll("[data-pix]").forEach(b=>b.onclick=()=>openPix(b.dataset.pix));document.querySelectorAll("[data-print-charge]").forEach(b=>b.onclick=()=>printCharge(b.dataset.printCharge));document.querySelectorAll("[data-payment-plan]").forEach(b=>b.onclick=()=>printPaymentPlan(b.dataset.paymentPlan));document.querySelectorAll("[data-receipt]").forEach(b=>b.onclick=()=>printReceipt(b.dataset.receipt));
  document.querySelectorAll("[data-payment-edit]").forEach(b=>b.onclick=()=>openPix(b.dataset.receivable,b.dataset.paymentEdit));
- document.querySelectorAll("[data-edit-parcel]").forEach(b=>b.onclick=()=>{if(canRecordPayment())openEditParcelModal($("#parcelModal"),b.dataset.editParcel,{client:sb,audit,esc,money,toast,refresh:render})});
+ document.querySelectorAll("[data-edit-parcel]").forEach(b=>b.onclick=()=>openParcelEditor(b.dataset.editParcel));
  const expenses=$(".expense-page");
  if(expenses)bindExpenses(expenses,{client:sb,audit,notify:toast,refresh:render,records:window.__solarExpenses||[]});
  if($("#newNfse"))$("#newNfse").onclick=async()=>{
