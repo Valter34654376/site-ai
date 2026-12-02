@@ -53,9 +53,17 @@ table input,table select{min-width:180px}
 @media(max-width:1050px){.grid{grid-template-columns:repeat(2,1fr)}.main{padding:26px}}
 @media(max-width:850px){.layout{display:block}.side{position:static;width:100%;display:flex;gap:4px;overflow:auto;align-items:center}.brand{min-width:210px;border:0;margin:0;padding:3px 8px}.brand-copy span{display:none}.side button{min-width:max-content}.main{margin:0;width:100%;padding:18px;overflow-x:hidden}.form{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.top{flex-wrap:wrap}.calendar{overflow-x:auto}}
 @media(max-width:560px){.grid,.form{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}.calendar{grid-template-columns:1fr 1fr}.main{padding:14px}h1{font-size:28px}h2{font-size:21px}.card{padding:14px}.btn{width:auto;max-width:100%}th,td{font-size:12px}.metric{min-height:105px}}
-#pixModal,#parcelModal,#crudModal{width:min(680px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:20px;border:1px solid var(--line);border-radius:14px;color:inherit}
-#pixModal::backdrop,#parcelModal::backdrop,#crudModal::backdrop{background:#17171599}
-#pixModal .form,#parcelModal .form,#crudModal .form{margin-top:16px}
+:is(#pixModal,#parcelModal,#crudModal){
+ width:min(680px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:clamp(18px,3vw,28px);
+ color-scheme:only light;background:var(--panel-surface,#fff);color:var(--panel-ink,#242831);
+ border:1px solid var(--panel-border,#e1e4ea);border-radius:20px;box-shadow:0 20px 70px #24283130;
+}
+:is(#pixModal,#parcelModal,#crudModal)::backdrop{background:rgb(36 40 49 / 26%)}
+:is(#pixModal,#parcelModal,#crudModal) .form{margin-top:16px}
+:is(#pixModal,#parcelModal,#crudModal) label{color:var(--panel-muted,#5d6470)}
+:is(#pixModal,#parcelModal,#crudModal) .btn{background:var(--panel-accent,#815222)}
+:is(#pixModal,#parcelModal,#crudModal) .btn.gray{background:#e8ebf0;color:#353b46}
+:is(#pixModal,#parcelModal,#crudModal) .btn.danger{background:var(--danger)}
 #parcelError,#paymentError,#crudError{color:var(--danger);margin:0;font-weight:600}
 </style>
 <link rel="stylesheet" href="/dashboard.css">
