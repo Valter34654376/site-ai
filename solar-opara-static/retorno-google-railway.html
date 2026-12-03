@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-q+Px3WkZtOVmNiBRQnjS4yV0o2s8ZrI1F0oCAfQTWs8='; base-uri 'none'; form-action 'none'">
+  <title>Voltando ao Solar Opará</title>
+</head>
+<body>
+  <p>Voltando ao painel Solar Opará…</p>
+  <p><a href="https://solar-opara-web-production.up.railway.app/">Voltar ao painel</a></p>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const codes = params.getAll("code");
+    const panel = new URL("https://solar-opara-web-production.up.railway.app/retorno-google");
+    if (codes.length === 1 && /^[A-Za-z0-9_-]{16,128}$/.test(codes[0]) && !params.has("error")) {
+      panel.hash = new URLSearchParams({ code: codes[0] }).toString();
+    }
+    history.replaceState(null, "", location.pathname);
+    location.replace(panel.href);
+  </script>
+</body>
+</html>

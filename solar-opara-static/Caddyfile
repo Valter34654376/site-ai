@@ -28,11 +28,12 @@
 	}
 
 	root * .
-	@panel path / /index.html /dre
+	@panel path / /index.html /dre /retorno-google
 	header @panel Cache-Control "no-store"
 	redir /dre/ /dre 308
-	@dre path /dre
-	rewrite @dre /index.html
+	header /retorno-google >Referrer-Policy "no-referrer"
+	@panelRoute path /dre /retorno-google
+	rewrite @panelRoute /index.html
 	try_files {path} {path}.html {path}/index.html
 
 	encode gzip zstd

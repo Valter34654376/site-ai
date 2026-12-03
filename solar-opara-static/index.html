@@ -93,8 +93,26 @@ import {
 
 const SUPABASE_URL="https://bdfojankowlfuezdhdjl.supabase.co";
 const SUPABASE_KEY="sb_publishable_mHNwZ6rrplQy9P-0o3wfnQ_iRC_AvYY";
+const railwayPanelOrigin="https://solar-opara-web-production.up.railway.app";
+const googleRelayUrl="https://solar-opara-gestao-v4.onrender.com/retorno-google-railway.html";
+const googleReturnPath="/retorno-google";
+const googleReturn=location.pathname===googleReturnPath
+ ?new URLSearchParams(location.hash.slice(1))
+ :null;
+const dreAfterLoginKey="solar_dre_after_login";
+const drePath="/dre";
+const dreRequested=location.pathname===drePath||new URLSearchParams(location.search).get("pagina")==="dre"
+ ||(googleReturn&&sessionStorage.getItem(dreAfterLoginKey)==="1");
+if(googleReturn){
+ history.replaceState(null,"",dreRequested?drePath:"/");
+}
 const publicClient=createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
-const googleClient=createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+const googleClient=createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{
+ persistSession:true,
+ autoRefreshToken:true,
+ detectSessionInUrl:!googleReturn,
+ flowType:"pkce"
+}});
 let sessionToken=sessionStorage.getItem("solar_session")||"";
 // Elimina tokens persistentes legados do navegador.
 localStorage.removeItem("solar_session");
@@ -123,9 +141,7 @@ async function nfGateway(path,opt={}){
  }
  throw lastError||new Error("Falha na integração fiscal");
 }
-const dreAfterLoginKey="solar_dre_after_login";
-const drePath="/dre";
-let me=null, profile=null, route=location.pathname===drePath||new URLSearchParams(location.search).get("pagina")==="dre"?"dre":"dashboard";
+let me=null, profile=null, route=dreRequested?"dre":"dashboard";
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const paymentsApi=(action,body)=>paymentRequest(action,body,sessionToken);
@@ -241,14 +257,26 @@ async function rpcWithRetry(client,name,args={},tries=3){
  return last;
 }
 async function finishGoogleLogin(){
- let session=null,sessionError=null;
- for(let i=0;i<3;i++){
-   const r=await googleClient.auth.getSession();
-   session=r.data?.session||null;sessionError=r.error||null;
-   if(session||!sessionError)break;
-   await sleep(350*(i+1));
+ let session=null;
+ if(googleReturn){
+   const code=googleReturn.get("code");
+   if(code&&/^[A-Za-z0-9_-]{16,128}$/.test(code)){
+     const {data}=await googleClient.auth.exchangeCodeForSession(code);
+     session=data?.session||null;
+   }
+   if(!session){
+     sessionStorage.removeItem(dreAfterLoginKey);
+     return "Não foi possível concluir o acesso com Google. Tente novamente.";
+   }
+ }else{
+   for(let i=0;i<3;i++){
+     const {data,error}=await googleClient.auth.getSession();
+     session=data?.session||null;
+     if(session||!error)break;
+     await sleep(350*(i+1));
+   }
+   if(!session)return false;
  }
- if(!session)return false;
 
  const {data,error}=await rpcWithRetry(googleClient,"so_google_login",{},3);
  if(error){
@@ -290,15 +318,16 @@ async function loginView(){
    const b=$("#googleLoginBtn"); b.disabled=true; b.textContent="Abrindo Google...";
    if(route==="dre")sessionStorage.setItem(dreAfterLoginKey,"1");
    else sessionStorage.removeItem(dreAfterLoginKey);
+   const redirectTo=location.origin===railwayPanelOrigin?googleRelayUrl:location.origin;
    const {error}=await googleClient.auth.signInWithOAuth({
      provider:"google",
-     options:{redirectTo:location.origin,queryParams:{prompt:"select_account"}}
+     options:{redirectTo,queryParams:{prompt:"select_account"}}
    });
    if(error){sessionStorage.removeItem(dreAfterLoginKey);b.disabled=false;b.textContent="Continuar com Google";toast("Não foi possível abrir o login Google");}
  };
 }
 async function load(){
- if(!sessionToken)return loginView();
+ if(googleReturn||!sessionToken)return loginView();
  const {data,error}=await rpcWithRetry(publicClient,"so_local_session",{p_token:sessionToken},3);
  if(error){
    console.error("Falha temporária ao validar sessão",error);
