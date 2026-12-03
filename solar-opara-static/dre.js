@@ -229,7 +229,7 @@ export function bindDre(page, period, report, { latestMonth, changeMonth, loadPd
     download.disabled = true;
     download.textContent = "Gerando PDF…";
     try {
-      const [JsPDF, { buildDrePdf }] = await Promise.all([loadPdf(), import("./dre-pdf.js")]);
+      const [JsPDF, { buildDrePdf }] = await Promise.all([loadPdf(), import("./dre-pdf.js?v=unified1")]);
       buildDrePdf(JsPDF, report, format, documentNumber).save(`Solar-Opara-DRE-${period.month}.pdf`);
     } catch (error) {
       console.error(error);
