@@ -1,4 +1,4 @@
-function expenseForm() {
+export function renderExpenseDialog() {
   return `<dialog class="expense-dialog" aria-labelledby="expense-dialog-title">
     <header class="expense-dialog-header">
       <h2 id="expense-dialog-title">Nova despesa</h2>
@@ -69,7 +69,7 @@ export function renderExpenses(records, format, canWrite, canDelete = canWrite) 
       <h2 id="expense-error-title">Não foi possível carregar as despesas</h2>
       <button type="button" class="expense-button expense-secondary" data-retry-expenses>Tentar novamente</button>
     </section>`}
-    ${canWrite ? expenseForm() : ""}
+    ${canWrite ? renderExpenseDialog() : ""}
   </section>`;
 }
 
@@ -80,7 +80,7 @@ export function bindExpenses(page, { client, audit, notify, refresh, records = [
     await refresh();
   };
 
-  const dialog = page.querySelector("dialog");
+  const dialog = page.querySelector(".expense-dialog");
   if (!dialog) return;
   const open = page.querySelector("#newExpense");
   const title = dialog.querySelector("#expense-dialog-title");
@@ -195,6 +195,6 @@ export function bindExpenses(page, { client, audit, notify, refresh, records = [
       await audit("create", "expense", expense.id, { amount: expense.amount }).catch(console.error);
       notify("Despesa salva.");
     }
-    if (await refresh()) page.ownerDocument.querySelector(".expense-page #newExpense")?.focus({ preventScroll: true });
+    if (await refresh()) page.ownerDocument.getElementById("newExpense")?.focus({ preventScroll: true });
   };
 }

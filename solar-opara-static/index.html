@@ -70,6 +70,7 @@ table input,table select{min-width:180px}
 <link rel="stylesheet" href="/payments-online.css">
 <link rel="stylesheet" href="/expenses.css?v=4">
 <link rel="stylesheet" href="/panel-appearance.css?v=4">
+<link rel="stylesheet" href="/dre.css">
 </head>
 <body><div id="app"></div>
 <script type="module">
@@ -77,7 +78,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0";
 import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 import { loadDashboard, renderDashboard, bindDashboard, readRows } from "./dashboard.js";
 import { bindPaymentSetup, openOnlinePayment, paymentRequest, renderPaymentSetup } from "./payments-online.js";
-import { bindExpenses, renderExpenses } from "./expenses.js?v=5";
+import { bindExpenses, renderExpenses, renderExpenseDialog } from "./expenses.js?v=6";
+import { bindDre, currentDreMonth, drePeriod, loadDre, renderDre } from "./dre.js";
 import { openEditParcelModal } from "./parcel-edit.js?v=4";
 import {
  createReceivableWithAudit,
@@ -147,7 +149,7 @@ const navSections = [
  [["dashboard", "Início", "overview"], ["clientes", "Clientes", "person"], ["agenda", "Agenda", "calendar"], ["planilha", "Planilha importada", "document"],
   ["solicitacoes", "Solicitações", "mail"], ["contratos", "Contratos", "document"]],
  [["receber", "Cobranças", "incoming"], ["recebimentos", "Pagamentos", "check"],
-  ["recebimentosOnline", "Recebimentos online", "card"], ["despesas", "Despesas", "outgoing"], ["nfse", "Notas fiscais", "document"]],
+  ["recebimentosOnline", "Recebimentos online", "card"], ["despesas", "Despesas", "outgoing"], ["dre", "DRE mensal", "overview"], ["nfse", "Notas fiscais", "document"]],
  [["usuarios", "Equipe", "person"], ["auditoria", "Histórico", "history"]],
 ];
 function panelIcon(name) {return `<span class="panel-icon panel-icon--${name}" aria-hidden="true"></span>`}
@@ -306,10 +308,11 @@ async function load(){
 }
 const screens={clientes,agenda,planilha,solicitacoes,contratos,receber,recebimentos,recebimentosOnline,despesas,nfse,usuarios,auditoria};
 let renderRequest=0;
+let selectedDreMonth;
 async function render(){
  const request=++renderRequest, page=route;
  try{
-  let body, overview, format;
+  let body, overview, format, dre;
   if(page==="dashboard"){
    if(!$(".ops-dashboard")){
     setApp(shell('<section class="ops-dashboard" aria-busy="true"><h1>Visão geral</h1><p class="muted" role="status">Carregando indicadores…</p></section>'));
@@ -318,6 +321,13 @@ async function render(){
    overview=await loadDashboard(sb);
    format={esc,money,dateBR,pix:PIX,canWrite:["admin","operator"].includes(profile?.role)};
    body=renderDashboard(overview,format);
+  }else if(page==="dre"){
+   const latestMonth=currentDreMonth();
+   const period=drePeriod(selectedDreMonth||latestMonth);
+   const report=await loadDre(sb,period).catch(error=>{console.error(error);return null});
+   format={esc,money,dateBR};
+   dre={period,report,latestMonth};
+   body=renderDre(period,report,{format,canWrite:canRecordPayment(),latestMonth,expenseDialog:renderExpenseDialog()});
   }else{
    body=await screens[page]();
   }
@@ -326,6 +336,12 @@ async function render(){
   bindNav();
   bindPage();
   if(overview)bindDashboard($(".ops-dashboard"),overview,format,{refresh:render,confirmPayment:openPix,notify:toast});
+  if(dre){
+   const root=$(".dre-page");
+   bindDre(root,dre.period,dre.report,{latestMonth:dre.latestMonth,format,loadPdf:ensurePdfLibrary,documentNumber:PIX,notify:toast,
+    changeMonth:month=>{selectedDreMonth=month;render()}});
+   if(dre.report&&canRecordPayment())bindExpenses(root,{client:sb,audit,notify:toast,refresh:render,records:dre.report.expenses});
+  }
   return true;
  }catch(e){
   if(request!==renderRequest)return false;
@@ -452,7 +468,7 @@ async function commitAgendaImport(file,p){
  await audit("import","agenda",file.name,{events:importedEvents.length,notes:importedNotes.length});
  return {events:importedEvents.length,notes:importedNotes.length};
 }
-async function ensureAgendaPDF(){
+async function ensurePdfLibrary(){
  if(window.jspdf?.jsPDF)return window.jspdf.jsPDF;
  await new Promise((ok,no)=>{
   const x=document.createElement("script");
@@ -479,7 +495,7 @@ async function exportAgendaPDF(from,to){
  if(from>to)throw new Error("A data inicial não pode ser maior que a data final.");
  const events=(window.__solarAgendaEvents||[]).filter(x=>x.event_date>=from&&x.event_date<=to);
  if(!events.length)throw new Error("Não há eventos no período selecionado.");
- const JsPDF=await ensureAgendaPDF(),doc=new JsPDF({unit:"mm",format:"a4",orientation:"portrait"});
+ const JsPDF=await ensurePdfLibrary(),doc=new JsPDF({unit:"mm",format:"a4",orientation:"portrait"});
  const W=210,H=297,M=16,contentW=W-M*2;
  let y=18,page=1;
  const total=events.length,legacy=events.filter(x=>x.origin==="legacy").length,system=total-legacy;
@@ -1102,7 +1118,9 @@ async function openPix(rid,paymentId){
    if(currentError)throw Error(currentError.message);
    const currentPaid=(current||[]).filter(x=>x.id!==paymentId).reduce((a,x)=>a+Math.round(Number(x.amount)*100),0);
    if(currentPaid+Math.round(amount*100)>total)throw Error("O saldo mudou. Feche e reabra o formulário antes de registrar o pagamento.");
-   const values={amount,method,reference:ref||null,notes:String(f.get("notes")),paid_at:new Date(String(f.get("paid_at"))).toISOString()};
+   const enteredDate=String(f.get("paid_at"));
+   const paid_at=payment&&enteredDate===localAt?payment.paid_at:new Date(enteredDate).toISOString();
+   const values={amount,method,reference:ref||null,notes:String(f.get("notes")),paid_at};
    const write=payment?sb.from("so_payments").update(values).eq("id",paymentId).eq("reversed",false):sb.from("so_payments").insert({...values,receivable_id:rid});
    const {data:row,error:writeError}=await write.select("id").single();
    if(writeError)throw Error(writeError.message);
