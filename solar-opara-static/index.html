@@ -123,7 +123,8 @@ async function nfGateway(path,opt={}){
  }
  throw lastError||new Error("Falha na integração fiscal");
 }
-let me=null, profile=null, route="dashboard";
+const dreAfterLoginKey="solar_dre_after_login";
+let me=null, profile=null, route=new URLSearchParams(location.search).get("pagina")==="dre"?"dre":"dashboard";
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const paymentsApi=(action,body)=>paymentRequest(action,body,sessionToken);
@@ -273,6 +274,8 @@ async function finishGoogleLogin(){
  sb=sessionClient(sessionToken);
  me=data.user;
  profile=data.user;
+ if(sessionStorage.getItem(dreAfterLoginKey)==="1")route="dre";
+ sessionStorage.removeItem(dreAfterLoginKey);
  history.replaceState({},document.title,location.pathname);
  return true;
 }
@@ -284,11 +287,13 @@ async function loginView(){
  setApp(`<div class="login-page panel-signin">${loginArtHtml}<main class="login"><div class="card"><div class="login-logo"><img src="/favicon.svg" alt=""><div><strong>Solar Opará</strong><div class="muted">Gestão de Eventos</div></div></div><h1>Bem-vindo de volta</h1><p class="muted">Entre com uma conta Google autorizada pelo administrador.</p>${denied}<button type="button" class="btn" id="googleLoginBtn">Continuar com Google</button></div></main></div>`);
  $("#googleLoginBtn").onclick=async()=>{
    const b=$("#googleLoginBtn"); b.disabled=true; b.textContent="Abrindo Google...";
+   if(route==="dre")sessionStorage.setItem(dreAfterLoginKey,"1");
+   else sessionStorage.removeItem(dreAfterLoginKey);
    const {error}=await googleClient.auth.signInWithOAuth({
      provider:"google",
      options:{redirectTo:location.origin,queryParams:{prompt:"select_account"}}
    });
-   if(error){b.disabled=false;b.textContent="Continuar com Google";toast("Não foi possível abrir o login Google");}
+   if(error){sessionStorage.removeItem(dreAfterLoginKey);b.disabled=false;b.textContent="Continuar com Google";toast("Não foi possível abrir o login Google");}
  };
 }
 async function load(){
@@ -333,6 +338,10 @@ async function render(){
   }
   if(request!==renderRequest)return false;
   setApp(shell(body));
+  const url=new URL(location.href);
+  if(page==="dre")url.searchParams.set("pagina","dre");
+  else if(url.searchParams.get("pagina")==="dre")url.searchParams.delete("pagina");
+  if(url.href!==location.href)history.replaceState({},document.title,url);
   bindNav();
   bindPage();
   if(overview)bindDashboard($(".ops-dashboard"),overview,format,{refresh:render,confirmPayment:openPix,notify:toast});
