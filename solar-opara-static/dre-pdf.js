@@ -1,4 +1,4 @@
-import { dreBasis } from "./dre.js";
+import { dreBasis, statementRows } from "./dre.js?v=unified1";
 
 const issueDate = new Intl.DateTimeFormat("pt-BR", {
   timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short",
@@ -143,12 +143,11 @@ export function buildDrePdf(JsPDF, report, { money, dateBR }, documentNumber, is
   doc.text(basis, left, y);
   y += basis.length * 4 + 4;
 
-  const groupColumns = label => [{ label, width: 112 }, { label: "Qtd.", width: 22, right: true }, { label: "Total", width: 48, right: true }];
   const ledgerColumns = label => [{ label: "Data", width: 24 }, { label: "Lançamento", width: 87 }, { label, width: 38 }, { label: "Valor", width: 33, right: true }];
-  const groupRows = groups => groups.map(group => [group.label, group.count, currency(group.cents)]);
   const ledgerRows = (rows, field) => rows.map(row => [dateBR(row.date), [row.title, ...row.details].join("\n"), row[field], currency(row.cents)]);
-  table("Receitas por forma de pagamento", groupColumns("Forma"), groupRows(report.receiptGroups));
-  table("Despesas por categoria", groupColumns("Categoria"), groupRows(report.expenseGroups));
+  table("Demonstrativo financeiro do mês", [{ label: "Descrição", width: 128 }, { label: "Valor / margem", width: 54, right: true }],
+    statementRows([report]).map(row => [row.kind === "detail" ? "    " + row.label : row.label,
+      typeof row.values[0] === "number" ? currency(row.values[0]) : row.values[0]]));
   table("Recebimentos do mês", ledgerColumns("Forma"), ledgerRows(receipts, "method"));
   table("Despesas do mês", ledgerColumns("Categoria"), ledgerRows(expenses, "categoryLabel"));
 
