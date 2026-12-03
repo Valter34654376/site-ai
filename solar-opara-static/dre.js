@@ -81,10 +81,45 @@ export async function loadDre(client, period) {
   };
 }
 
-function groupTable(groups, label, { money, esc }) {
-  if (!groups.length) return '<p class="muted">Sem lançamentos no mês.</p>';
-  return `<table><thead><tr><th scope="col">${label}</th><th scope="col" class="dre-number">Qtd.</th><th scope="col" class="dre-number">Total</th></tr></thead>
-    <tbody>${groups.map(group => `<tr><td>${esc(group.label)}</td><td class="dre-number">${group.count}</td><td class="dre-number">${money(group.cents / 100)}</td></tr>`).join("")}</tbody></table>`;
+// A single financial statement, derived exclusively from the loaded cash-basis reports.
+export function statementRows(reports) {
+  const names = key => [...new Set(reports.flatMap(report => report[key].map(group => group.label)))].sort((a,b) => a.localeCompare(b,"pt-BR"));
+  const groups = (key, kind) => names(key).map(label => ({
+    label, kind, values: reports.map(report => report[key].find(group => group.label === label)?.cents ?? 0)
+  }));
+  const total = (label, key, kind, id) => ({label, kind, id, values:reports.map(report => report[key])});
+  return [
+    total("(+) Receitas confirmadas","revenue","total","dreRevenue"),
+    ...groups("receiptGroups","detail"),
+    total("(-) Despesas registradas","costs","total","dreCosts"),
+    ...groups("expenseGroups","detail"),
+    total("(=) Resultado do mês","result","result","dreResult"),
+    total("Margem sobre receitas","margin","margin")
+  ];
+}
+
+export function comparisonMonths(month) {
+  if (!monthPattern.test(month)) throw new Error("Escolha um mês válido.");
+  const [year,last] = month.split("-");
+  return Array.from({length:Number(last)}, (_,i) => year+"-"+String(i+1).padStart(2,"0"));
+}
+
+export async function loadDreComparison(client, selectedReport) {
+  const months = comparisonMonths(selectedReport.period.month);
+  const reports = [];
+  for (let offset=0; offset<months.length; offset+=3) {
+    const batch = await Promise.all(months.slice(offset,offset+3).map(month =>
+      month === selectedReport.period.month ? selectedReport : loadDre(client,drePeriod(month))));
+    reports.push(...batch);
+  }
+  return reports;
+}
+
+function statementTable(reports, selectedMonth, { money, esc }) {
+  return `<div class="dre-table-scroll" tabindex="0" role="region" aria-label="Demonstrativo financeiro"><table class="dre-statement">
+    <thead><tr><th scope="col">Descrição</th>${reports.map(r => `<th scope="col" class="dre-number${r.period.month===selectedMonth?" dre-selected":""}">${esc(r.period.label)}</th>`).join("")}</tr></thead>
+    <tbody>${statementRows(reports).map(row => `<tr class="dre-row-${row.kind}"><th scope="row">${esc(row.label)}</th>${row.values.map((value,i) => `<td${row.id&&reports[i].period.month===selectedMonth?' id="'+row.id+'"':""} class="dre-number${reports[i].period.month===selectedMonth?" dre-selected":""}${typeof value==="number"&&value<0?" dre-negative":""}">${typeof value==="number"?money(value/100):esc(value)}</td>`).join("")}</tr>`).join("")}</tbody>
+  </table></div>`;
 }
 
 function ledger(rows, { title, category, field, format, action, headerAction = "" }) {
@@ -110,18 +145,21 @@ export function renderDre(period, report, { format, canWrite, latestMonth, expen
     `<button type="button" class="btn small gray" data-payment-edit="${esc(row.id)}" data-receivable="${esc(row.receivableId)}">Editar pagamento</button>` : null;
   const expenseAction = canWrite ? row => `<button type="button" class="btn small gray" data-edit-expense="${esc(row.id)}">Editar despesa</button>` : null;
   const records = report ? `
-    <dl class="dre-totals" aria-label="Resultado financeiro do mês">
-      <div class="card"><dt>Receitas confirmadas</dt><dd id="dreRevenue">${money(report.revenue / 100)}</dd><small class="muted">${report.receipts.length} ${report.receipts.length === 1 ? "recebimento" : "recebimentos"}</small></div>
-      <div class="card"><dt>Despesas registradas</dt><dd id="dreCosts">${money(report.costs / 100)}</dd><small class="muted">${report.expenses.length} ${report.expenses.length === 1 ? "lançamento" : "lançamentos"}</small></div>
-      <div class="card dre-result"><dt>Resultado do mês</dt><dd id="dreResult"${report.result < 0 ? ' class="dre-negative"' : ""}>${money(report.result / 100)}</dd><small>Margem ${report.margin}</small></div>
-    </dl>
-    <div class="dre-breakdowns">
-      <section class="card"><h2>Receitas por forma de pagamento</h2>${groupTable(report.receiptGroups, "Forma", format)}</section>
-      <section class="card"><h2>Despesas por categoria</h2>${groupTable(report.expenseGroups, "Categoria", format)}</section>
-    </div>
-    ${ledger(report.receipts, { title: "Recebimentos do mês", category: "Forma", field: "method", format, action: receiptAction })}
-    ${ledger(report.expenses, { title: "Despesas do mês", category: "Categoria", field: "categoryLabel", format, action: expenseAction,
-      headerAction: canWrite ? '<button type="button" class="btn small gray" id="newExpense">+ Nova despesa</button>' : "" })}
+    <section class="card dre-statement-card" aria-labelledby="dreStatementTitle">
+      <header class="dre-statement-header"><div><h2 id="dreStatementTitle">Demonstrativo financeiro</h2><p class="muted">Receitas, despesas, resultado e margem em uma tabela.</p></div>
+        <button type="button" class="btn gray" data-dre-compare aria-pressed="false">Comparar meses do ano</button>
+      </header>
+      <p class="muted" data-dre-comparison-status role="status"></p>
+      <div data-dre-statement>${statementTable([report],period.month,format)}</div>
+      <p class="muted dre-statement-note">Valores em reais. A comparação é somente visual; edição e PDF permanecem no mês de referência.</p>
+    </section>
+    <details class="dre-details"><summary>Recebimentos do mês (${report.receipts.length})</summary>
+      ${ledger(report.receipts, { title: "Recebimentos do mês", category: "Forma", field: "method", format, action: receiptAction })}
+    </details>
+    <details class="dre-details"><summary>Despesas do mês (${report.expenses.length})</summary>
+      ${ledger(report.expenses, { title: "Despesas do mês", category: "Categoria", field: "categoryLabel", format, action: expenseAction,
+        headerAction: canWrite ? '<button type="button" class="btn small gray" id="newExpense">+ Nova despesa</button>' : "" })}
+    </details>
     ${canWrite ? `${expenseDialog}<dialog id="pixModal" aria-labelledby="paymentTitle"></dialog>` : ""}` :
     '<div class="card" role="alert"><h2>Não foi possível apurar o mês</h2><p class="muted">Tente carregar os lançamentos novamente.</p><button type="button" class="btn gray" data-dre-retry>Tentar novamente</button></div>';
 
@@ -140,7 +178,7 @@ export function renderDre(period, report, { format, canWrite, latestMonth, expen
   </section>`;
 }
 
-export function bindDre(page, period, report, { latestMonth, changeMonth, loadPdf, format, notify, documentNumber }) {
+export function bindDre(page, period, report, { latestMonth, changeMonth, loadPdf, format, notify, documentNumber, loadComparison }) {
   const input = page.querySelector("[data-dre-month]");
   const download = page.querySelector("[data-dre-pdf]");
   const selectMonth = month => {
@@ -158,13 +196,40 @@ export function bindDre(page, period, report, { latestMonth, changeMonth, loadPd
     selectMonth(previousDay.toISOString().slice(0, 7));
   };
   page.querySelector("[data-dre-next]").onclick = () => selectMonth(period.next.slice(0, 7));
+  const compare = page.querySelector("[data-dre-compare]");
+  if (compare && report && loadComparison) {
+    const target = page.querySelector("[data-dre-statement]");
+    const status = page.querySelector("[data-dre-comparison-status]");
+    compare.onclick = async () => {
+      if (compare.getAttribute("aria-pressed")==="true") {
+        target.innerHTML=statementTable([report],period.month,format);
+        compare.setAttribute("aria-pressed","false");
+        compare.textContent="Comparar meses do ano";
+        status.textContent="";
+        return;
+      }
+      compare.disabled=true;
+      status.textContent="Carregando meses até o mês selecionado…";
+      try {
+        const reports=await loadComparison(report);
+        if (!page.isConnected) return;
+        target.innerHTML=statementTable(reports,period.month,format);
+        compare.setAttribute("aria-pressed","true");
+        compare.textContent="Mostrar somente o mês";
+        status.textContent="Comparação de janeiro até o mês selecionado. O mês de referência está destacado.";
+      } catch(error) {
+        console.error(error);
+        status.textContent="Não foi possível carregar a comparação. Os dados do mês selecionado foram preservados.";
+      } finally { compare.disabled=false; }
+    };
+  }
   const retry = page.querySelector("[data-dre-retry]");
   if (retry) retry.onclick = () => selectMonth(period.month);
   if (download) download.onclick = async () => {
     download.disabled = true;
     download.textContent = "Gerando PDF…";
     try {
-      const [JsPDF, { buildDrePdf }] = await Promise.all([loadPdf(), import("./dre-pdf.js")]);
+      const [JsPDF, { buildDrePdf }] = await Promise.all([loadPdf(), import("./dre-pdf.js?v=unified1")]);
       buildDrePdf(JsPDF, report, format, documentNumber).save(`Solar-Opara-DRE-${period.month}.pdf`);
     } catch (error) {
       console.error(error);

@@ -58,3 +58,34 @@
   .dre-result { grid-column: 1 / -1; }
   .dre-breakdowns { grid-template-columns: 1fr; }
 }
+
+/* Unified statement: allow comparison to scroll inside the card, not the page. */
+.dre-statement-card { min-width: 0; }
+.dre-statement-header { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin-bottom:14px; }
+.dre-statement-header h2 { margin:0 0 5px; }
+.dre-statement-header p { margin:0; }
+.dre-statement-card .dre-table-scroll { max-width:100%; border:1px solid #d9e1dc; border-radius:8px; }
+.dre-page .dre-statement { border-collapse:collapse; width:100%; min-width:340px; }
+.dre-statement th,.dre-statement td { padding:12px 14px; border-bottom:1px solid #d9e1dc; text-align:left; }
+.dre-statement th:first-child { min-width:180px; position:sticky; left:0; z-index:1; background:#fff; color:#244236; }
+.dre-statement thead th { background:#244236; color:#fff; white-space:nowrap; }
+.dre-statement thead th:first-child { background:#244236; color:#fff; z-index:2; }
+.dre-statement .dre-selected { background:#edf4ee; color:#244236; }
+.dre-statement thead .dre-selected { background:#385b49; color:#fff; }
+.dre-statement .dre-row-total th,.dre-statement .dre-row-total td { font-weight:750; background:#e9efe9; color:#244236; }
+.dre-statement .dre-row-detail th { font-weight:400; padding-left:26px; }
+.dre-statement .dre-row-result th,.dre-statement .dre-row-result td { background:#244236; color:#fff; font-weight:750; }
+.dre-statement .dre-row-margin th,.dre-statement .dre-row-margin td { font-weight:700; background:#f1eee6; color:#3a493c; }
+.dre-statement .dre-negative { color:#a43737; }
+.dre-statement .dre-row-result .dre-negative { color:#ffb9b3; }
+.dre-statement-note { margin:12px 0 0; font-size:.82rem; }
+.dre-details { margin:12px 0; }
+.dre-details>summary { cursor:pointer; padding:14px 16px; border:1px solid #d9e1dc; border-radius:8px; font-weight:700; }
+.dre-details[open]>summary { margin-bottom:8px; }
+@media(max-width:670px) {
+ .dre-statement-header { flex-direction:column; }
+ .dre-statement-header .btn { width:100%; }
+ .dre-statement th,.dre-statement td { padding:10px; }
+ .dre-statement th:first-child { min-width:145px; }
+ .dre-statement .dre-row-detail th { padding-left:18px; }
+}

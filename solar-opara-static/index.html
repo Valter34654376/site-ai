@@ -70,7 +70,7 @@ table input,table select{min-width:180px}
 <link rel="stylesheet" href="/payments-online.css">
 <link rel="stylesheet" href="/expenses.css?v=4">
 <link rel="stylesheet" href="/panel-appearance.css?v=4">
-<link rel="stylesheet" href="/dre.css">
+<link rel="stylesheet" href="/dre.css?v=unified1">
 </head>
 <body><div id="app"></div>
 <script type="module">
@@ -79,7 +79,7 @@ import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 import { loadDashboard, renderDashboard, bindDashboard, readRows } from "./dashboard.js";
 import { bindPaymentSetup, openOnlinePayment, paymentRequest, renderPaymentSetup } from "./payments-online.js";
 import { bindExpenses, renderExpenses, renderExpenseDialog } from "./expenses.js?v=6";
-import { bindDre, currentDreMonth, drePeriod, loadDre, renderDre } from "./dre.js";
+import { bindDre, currentDreMonth, drePeriod, loadDre, loadDreComparison, renderDre } from "./dre.js?v=unified1";
 import { openEditParcelModal } from "./parcel-edit.js?v=4";
 import {
  createReceivableWithAudit,
@@ -381,7 +381,7 @@ async function render(){
   if(dre){
    const root=$(".dre-page");
    bindDre(root,dre.period,dre.report,{latestMonth:dre.latestMonth,format,loadPdf:ensurePdfLibrary,documentNumber:PIX,notify:toast,
-    changeMonth:month=>{selectedDreMonth=month;render()}});
+    loadComparison:report=>loadDreComparison(sb,report),changeMonth:month=>{selectedDreMonth=month;render()}});
    if(dre.report&&canRecordPayment())bindExpenses(root,{client:sb,audit,notify:toast,refresh:render,records:dre.report.expenses});
   }
   return true;
