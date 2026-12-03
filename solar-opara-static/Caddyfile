@@ -28,10 +28,10 @@
 	}
 
 	root * .
-	@panel path / /index.html /dre-mensal
+	@panel path / /index.html /dre
 	header @panel Cache-Control "no-store"
-	redir /dre-mensal/ /dre-mensal 308
-	@dre path /dre-mensal
+	redir /dre/ /dre 308
+	@dre path /dre
 	rewrite @dre /index.html
 	try_files {path} {path}.html {path}/index.html
 

@@ -124,7 +124,7 @@ async function nfGateway(path,opt={}){
  throw lastError||new Error("Falha na integração fiscal");
 }
 const dreAfterLoginKey="solar_dre_after_login";
-const drePath="/dre-mensal";
+const drePath="/dre";
 let me=null, profile=null, route=location.pathname===drePath||new URLSearchParams(location.search).get("pagina")==="dre"?"dre":"dashboard";
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
