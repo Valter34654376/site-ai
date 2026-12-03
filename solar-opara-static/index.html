@@ -124,7 +124,8 @@ async function nfGateway(path,opt={}){
  throw lastError||new Error("Falha na integração fiscal");
 }
 const dreAfterLoginKey="solar_dre_after_login";
-let me=null, profile=null, route=new URLSearchParams(location.search).get("pagina")==="dre"?"dre":"dashboard";
+const drePath="/dre-mensal";
+let me=null, profile=null, route=location.pathname===drePath||new URLSearchParams(location.search).get("pagina")==="dre"?"dre":"dashboard";
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const paymentsApi=(action,body)=>paymentRequest(action,body,sessionToken);
@@ -339,8 +340,11 @@ async function render(){
   if(request!==renderRequest)return false;
   setApp(shell(body));
   const url=new URL(location.href);
-  if(page==="dre")url.searchParams.set("pagina","dre");
-  else if(url.searchParams.get("pagina")==="dre")url.searchParams.delete("pagina");
+  if(page==="dre"&&url.pathname!==drePath)url.searchParams.set("pagina","dre");
+  if(page!=="dre"){
+   if(url.pathname===drePath)url.pathname="/";
+   if(url.searchParams.get("pagina")==="dre")url.searchParams.delete("pagina");
+  }
   if(url.href!==location.href)history.replaceState({},document.title,url);
   bindNav();
   bindPage();
