@@ -69,8 +69,7 @@ table input,table select{min-width:180px}
 <link rel="stylesheet" href="/dashboard.css">
 <link rel="stylesheet" href="/payments-online.css">
 <link rel="stylesheet" href="/expenses.css?v=4">
-<link rel="stylesheet" href="/panel-appearance.css?v=4">
-<link rel="stylesheet" href="/dre.css">
+<link rel="stylesheet" href="/panel-appearance.css?v=5">
 </head>
 <body><div id="app"></div>
 <script type="module">
@@ -78,8 +77,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0";
 import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 import { loadDashboard, renderDashboard, bindDashboard, readRows } from "./dashboard.js";
 import { bindPaymentSetup, openOnlinePayment, paymentRequest, renderPaymentSetup } from "./payments-online.js";
-import { bindExpenses, renderExpenses, renderExpenseDialog } from "./expenses.js?v=6";
-import { bindDre, currentDreMonth, drePeriod, loadDre, renderDre } from "./dre.js";
+import { bindExpenses, renderExpenses } from "./expenses.js?v=5";
 import { openEditParcelModal } from "./parcel-edit.js?v=4";
 import {
  createReceivableWithAudit,
@@ -93,26 +91,8 @@ import {
 
 const SUPABASE_URL="https://bdfojankowlfuezdhdjl.supabase.co";
 const SUPABASE_KEY="sb_publishable_mHNwZ6rrplQy9P-0o3wfnQ_iRC_AvYY";
-const railwayPanelOrigin="https://solar-opara-web-production.up.railway.app";
-const googleRelayUrl="https://solar-opara-gestao-v4.onrender.com/retorno-google-railway.html";
-const googleReturnPath="/retorno-google";
-const googleReturn=location.pathname===googleReturnPath
- ?new URLSearchParams(location.hash.slice(1))
- :null;
-const dreAfterLoginKey="solar_dre_after_login";
-const drePath="/dre";
-const dreRequested=location.pathname===drePath||new URLSearchParams(location.search).get("pagina")==="dre"
- ||(googleReturn&&sessionStorage.getItem(dreAfterLoginKey)==="1");
-if(googleReturn){
- history.replaceState(null,"",dreRequested?drePath:"/");
-}
 const publicClient=createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
-const googleClient=createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{
- persistSession:true,
- autoRefreshToken:true,
- detectSessionInUrl:!googleReturn,
- flowType:"pkce"
-}});
+const googleClient=createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 let sessionToken=sessionStorage.getItem("solar_session")||"";
 // Elimina tokens persistentes legados do navegador.
 localStorage.removeItem("solar_session");
@@ -141,7 +121,7 @@ async function nfGateway(path,opt={}){
  }
  throw lastError||new Error("Falha na integração fiscal");
 }
-let me=null, profile=null, route=dreRequested?"dre":"dashboard";
+let me=null, profile=null, route="dashboard";
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const paymentsApi=(action,body)=>paymentRequest(action,body,sessionToken);
@@ -167,7 +147,8 @@ const navSections = [
  [["dashboard", "Início", "overview"], ["clientes", "Clientes", "person"], ["agenda", "Agenda", "calendar"], ["planilha", "Planilha importada", "document"],
   ["solicitacoes", "Solicitações", "mail"], ["contratos", "Contratos", "document"]],
  [["receber", "Cobranças", "incoming"], ["recebimentos", "Pagamentos", "check"],
-  ["recebimentosOnline", "Recebimentos online", "card"], ["despesas", "Despesas", "outgoing"], ["dre", "DRE mensal", "overview"], ["nfse", "Notas fiscais", "document"]],
+  ["recebimentosOnline", "Recebimentos online", "card"], ["despesas", "Despesas", "outgoing"],
+  ["dre", "DRE mensal", "overview", "https://solar-opara-web-production.up.railway.app/dre"], ["nfse", "Notas fiscais", "document"]],
  [["usuarios", "Equipe", "person"], ["auditoria", "Histórico", "history"]],
 ];
 function panelIcon(name) {return `<span class="panel-icon panel-icon--${name}" aria-hidden="true"></span>`}
@@ -176,8 +157,12 @@ function nav() {
  const adminRoutes=["usuarios","auditoria","recebimentosOnline"];
  return navSections.map(section=>section.filter(([key])=>admin||!adminRoutes.includes(key)))
   .filter(section=>section.length)
-  .map(section=>`<div class="panel-nav-group">${section.map(([key,label,icon])=>
-   `<button type="button" data-route="${key}"${route===key?' class="active" aria-current="page"':""}>${panelIcon(icon)}<span>${label}</span></button>`).join("")}</div>`).join("");
+  .map(section=>`<div class="panel-nav-group">${section.map(([key,label,icon,href])=>{
+   const content=`${panelIcon(icon)}<span>${label}</span>`;
+   return href
+    ?`<a href="${href}" rel="noreferrer">${content}</a>`
+    :`<button type="button" data-route="${key}"${route===key?' class="active" aria-current="page"':""}>${content}</button>`;
+  }).join("")}</div>`).join("");
 }
 function shell(body) {
  const pageClass=route==="dashboard"?" dashboard-main":route==="despesas"?" expenses-main":"";
@@ -257,26 +242,14 @@ async function rpcWithRetry(client,name,args={},tries=3){
  return last;
 }
 async function finishGoogleLogin(){
- let session=null;
- if(googleReturn){
-   const code=googleReturn.get("code");
-   if(code&&/^[A-Za-z0-9_-]{16,128}$/.test(code)){
-     const {data}=await googleClient.auth.exchangeCodeForSession(code);
-     session=data?.session||null;
-   }
-   if(!session){
-     sessionStorage.removeItem(dreAfterLoginKey);
-     return "Não foi possível concluir o acesso com Google. Tente novamente.";
-   }
- }else{
-   for(let i=0;i<3;i++){
-     const {data,error}=await googleClient.auth.getSession();
-     session=data?.session||null;
-     if(session||!error)break;
-     await sleep(350*(i+1));
-   }
-   if(!session)return false;
+ let session=null,sessionError=null;
+ for(let i=0;i<3;i++){
+   const r=await googleClient.auth.getSession();
+   session=r.data?.session||null;sessionError=r.error||null;
+   if(session||!sessionError)break;
+   await sleep(350*(i+1));
  }
+ if(!session)return false;
 
  const {data,error}=await rpcWithRetry(googleClient,"so_google_login",{},3);
  if(error){
@@ -303,8 +276,6 @@ async function finishGoogleLogin(){
  sb=sessionClient(sessionToken);
  me=data.user;
  profile=data.user;
- if(sessionStorage.getItem(dreAfterLoginKey)==="1")route="dre";
- sessionStorage.removeItem(dreAfterLoginKey);
  history.replaceState({},document.title,location.pathname);
  return true;
 }
@@ -316,18 +287,15 @@ async function loginView(){
  setApp(`<div class="login-page panel-signin">${loginArtHtml}<main class="login"><div class="card"><div class="login-logo"><img src="/favicon.svg" alt=""><div><strong>Solar Opará</strong><div class="muted">Gestão de Eventos</div></div></div><h1>Bem-vindo de volta</h1><p class="muted">Entre com uma conta Google autorizada pelo administrador.</p>${denied}<button type="button" class="btn" id="googleLoginBtn">Continuar com Google</button></div></main></div>`);
  $("#googleLoginBtn").onclick=async()=>{
    const b=$("#googleLoginBtn"); b.disabled=true; b.textContent="Abrindo Google...";
-   if(route==="dre")sessionStorage.setItem(dreAfterLoginKey,"1");
-   else sessionStorage.removeItem(dreAfterLoginKey);
-   const redirectTo=location.origin===railwayPanelOrigin?googleRelayUrl:location.origin;
    const {error}=await googleClient.auth.signInWithOAuth({
      provider:"google",
-     options:{redirectTo,queryParams:{prompt:"select_account"}}
+     options:{redirectTo:location.origin,queryParams:{prompt:"select_account"}}
    });
-   if(error){sessionStorage.removeItem(dreAfterLoginKey);b.disabled=false;b.textContent="Continuar com Google";toast("Não foi possível abrir o login Google");}
+   if(error){b.disabled=false;b.textContent="Continuar com Google";toast("Não foi possível abrir o login Google");}
  };
 }
 async function load(){
- if(googleReturn||!sessionToken)return loginView();
+ if(!sessionToken)return loginView();
  const {data,error}=await rpcWithRetry(publicClient,"so_local_session",{p_token:sessionToken},3);
  if(error){
    console.error("Falha temporária ao validar sessão",error);
@@ -343,11 +311,10 @@ async function load(){
 }
 const screens={clientes,agenda,planilha,solicitacoes,contratos,receber,recebimentos,recebimentosOnline,despesas,nfse,usuarios,auditoria};
 let renderRequest=0;
-let selectedDreMonth;
 async function render(){
  const request=++renderRequest, page=route;
  try{
-  let body, overview, format, dre;
+  let body, overview, format;
   if(page==="dashboard"){
    if(!$(".ops-dashboard")){
     setApp(shell('<section class="ops-dashboard" aria-busy="true"><h1>Visão geral</h1><p class="muted" role="status">Carregando indicadores…</p></section>'));
@@ -356,34 +323,14 @@ async function render(){
    overview=await loadDashboard(sb);
    format={esc,money,dateBR,pix:PIX,canWrite:["admin","operator"].includes(profile?.role)};
    body=renderDashboard(overview,format);
-  }else if(page==="dre"){
-   const latestMonth=currentDreMonth();
-   const period=drePeriod(selectedDreMonth||latestMonth);
-   const report=await loadDre(sb,period).catch(error=>{console.error(error);return null});
-   format={esc,money,dateBR};
-   dre={period,report,latestMonth};
-   body=renderDre(period,report,{format,canWrite:canRecordPayment(),latestMonth,expenseDialog:renderExpenseDialog()});
   }else{
    body=await screens[page]();
   }
   if(request!==renderRequest)return false;
   setApp(shell(body));
-  const url=new URL(location.href);
-  if(page==="dre"&&url.pathname!==drePath)url.searchParams.set("pagina","dre");
-  if(page!=="dre"){
-   if(url.pathname===drePath)url.pathname="/";
-   if(url.searchParams.get("pagina")==="dre")url.searchParams.delete("pagina");
-  }
-  if(url.href!==location.href)history.replaceState({},document.title,url);
   bindNav();
   bindPage();
   if(overview)bindDashboard($(".ops-dashboard"),overview,format,{refresh:render,confirmPayment:openPix,notify:toast});
-  if(dre){
-   const root=$(".dre-page");
-   bindDre(root,dre.period,dre.report,{latestMonth:dre.latestMonth,format,loadPdf:ensurePdfLibrary,documentNumber:PIX,notify:toast,
-    changeMonth:month=>{selectedDreMonth=month;render()}});
-   if(dre.report&&canRecordPayment())bindExpenses(root,{client:sb,audit,notify:toast,refresh:render,records:dre.report.expenses});
-  }
   return true;
  }catch(e){
   if(request!==renderRequest)return false;
@@ -510,7 +457,7 @@ async function commitAgendaImport(file,p){
  await audit("import","agenda",file.name,{events:importedEvents.length,notes:importedNotes.length});
  return {events:importedEvents.length,notes:importedNotes.length};
 }
-async function ensurePdfLibrary(){
+async function ensureAgendaPDF(){
  if(window.jspdf?.jsPDF)return window.jspdf.jsPDF;
  await new Promise((ok,no)=>{
   const x=document.createElement("script");
@@ -537,7 +484,7 @@ async function exportAgendaPDF(from,to){
  if(from>to)throw new Error("A data inicial não pode ser maior que a data final.");
  const events=(window.__solarAgendaEvents||[]).filter(x=>x.event_date>=from&&x.event_date<=to);
  if(!events.length)throw new Error("Não há eventos no período selecionado.");
- const JsPDF=await ensurePdfLibrary(),doc=new JsPDF({unit:"mm",format:"a4",orientation:"portrait"});
+ const JsPDF=await ensureAgendaPDF(),doc=new JsPDF({unit:"mm",format:"a4",orientation:"portrait"});
  const W=210,H=297,M=16,contentW=W-M*2;
  let y=18,page=1;
  const total=events.length,legacy=events.filter(x=>x.origin==="legacy").length,system=total-legacy;
@@ -1160,9 +1107,7 @@ async function openPix(rid,paymentId){
    if(currentError)throw Error(currentError.message);
    const currentPaid=(current||[]).filter(x=>x.id!==paymentId).reduce((a,x)=>a+Math.round(Number(x.amount)*100),0);
    if(currentPaid+Math.round(amount*100)>total)throw Error("O saldo mudou. Feche e reabra o formulário antes de registrar o pagamento.");
-   const enteredDate=String(f.get("paid_at"));
-   const paid_at=payment&&enteredDate===localAt?payment.paid_at:new Date(enteredDate).toISOString();
-   const values={amount,method,reference:ref||null,notes:String(f.get("notes")),paid_at};
+   const values={amount,method,reference:ref||null,notes:String(f.get("notes")),paid_at:new Date(String(f.get("paid_at"))).toISOString()};
    const write=payment?sb.from("so_payments").update(values).eq("id",paymentId).eq("reversed",false):sb.from("so_payments").insert({...values,receivable_id:rid});
    const {data:row,error:writeError}=await write.select("id").single();
    if(writeError)throw Error(writeError.message);

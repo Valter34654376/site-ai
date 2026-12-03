@@ -158,7 +158,7 @@
 
 .panel-nav-group + .panel-nav-group { margin-top: 7px; padding-top: 7px; border-top: 1px solid #ebeef2; }
 
-.panel-sidebar .panel-menu button,
+.panel-sidebar .panel-menu :is(button, a),
 .panel-sidebar .panel-side-actions :is(a, button) {
   display: flex;
   min-height: 43px;
@@ -178,7 +178,7 @@
   transform: none;
 }
 
-.panel-sidebar .panel-menu button:hover,
+.panel-sidebar .panel-menu :is(button, a):hover,
 .panel-sidebar .panel-side-actions :is(a, button):hover { background: #f2f4f7; color: var(--panel-ink); }
 
 .panel-sidebar .panel-menu button.active {
@@ -369,7 +369,7 @@
   .panel-sidebar .panel-menu { display: flex; grid-area: 2 / 1 / span 1 / -1; gap: 4px; padding: 2px 3px 4px; overflow-x: auto; overflow-y: hidden; }
   .panel-nav-group { display: flex; flex: none; gap: 4px; }
   .panel-nav-group + .panel-nav-group { margin: 0; padding: 0; border: 0; }
-  .panel-sidebar .panel-menu button { gap: 6px; margin: 0; white-space: nowrap; }
+  .panel-sidebar .panel-menu :is(button, a) { gap: 6px; margin: 0; white-space: nowrap; }
   .panel-sidebar .panel-menu .panel-icon { width: 24px; height: 24px; border-radius: 7px; }
   .panel-shell .main { width: 100%; margin-left: 0; padding: 19px 14px 32px; }
   .panel-shell .dash-heading { margin-bottom: 16px; }
