@@ -11,6 +11,35 @@ const terminal = new Set([
 const encode = value => JSON.stringify(value, BufferJSON.replacer);
 const decode = value => JSON.parse(value, BufferJSON.reviver);
 
+function accountAddress(address) {
+  const jid = jidDecode(address);
+  if (!jid || !/^[1-9]\d{8,18}$/.test(jid.user)) return null;
+  if (["s.whatsapp.net", "c.us", "hosted"].includes(jid.server)) return `${jid.user}@s.whatsapp.net`;
+  if (jid.server === "lid" || jid.server === "hosted.lid") return `${jid.user}@lid`;
+  return null;
+}
+
+export async function verifiedSelfDestination(socket, number) {
+  const requested = `${number}@s.whatsapp.net`;
+  const own = [socket.user?.id, socket.user?.phoneNumber, socket.user?.lid].map(accountAddress).filter(Boolean);
+  if (own.includes(requested)) return requested;
+  if (!own.length) throw new Error("Identidade da conta indisponível.");
+
+  // Compare aliases resolved by WhatsApp itself. Never remove a Brazilian ninth digit by guesswork.
+  const results = await socket.onWhatsApp(number);
+  if (!Array.isArray(results)) throw new Error("Consulta de identidade indisponível.");
+  const addresses = new Set(results.filter(row => row.exists === true).map(row => accountAddress(row.jid)).filter(Boolean));
+  if (addresses.size > 1) return null;
+  const registered = [...addresses][0];
+  if (registered && own.includes(registered)) return registered;
+
+  const ownLid = own.find(jid => jid.endsWith("@lid"));
+  const candidate = registered || requested;
+  if (!ownLid || !candidate.endsWith("@s.whatsapp.net")) return null;
+  const mapped = await socket.signalRepository.lidMapping.getLIDForPN(candidate);
+  return accountAddress(mapped) === ownLid ? candidate : null;
+}
+
 function timeout(promise, ms) {
   let timer;
   return Promise.race([
@@ -130,7 +159,9 @@ export class Connections {
       });
       socket.ev.on("connection.update", update => {
         if (!active()) return;
-        this.onUpdate(id, runtime, socket, update, auth).catch(() => this.fail(id, runtime, "conexao"));
+        this.onUpdate(id, runtime, socket, update, auth).catch(() => {
+          if (active()) this.fail(id, runtime, "conexao");
+        });
       });
       socket.ev.on("messages.update", updates => {
         if (!active()) return;
@@ -152,6 +183,8 @@ export class Connections {
       runtime.socket = undefined;
       runtime.authGeneration = undefined;
       runtime.ready = false;
+      runtime.destination = null;
+      runtime.verifying = false;
       runtime.qr = null;
       if (terminal.has(reason)) {
         this.stopRuntime(id);
@@ -169,19 +202,30 @@ export class Connections {
       return;
     }
     if (connection === "open") {
+      if (runtime.ready || runtime.verifying) return;
       clearTimeout(runtime.deadlineTimer);
       runtime.qr = null;
-      const identity = jidDecode(socket.user?.id);
-      const phone = identity?.server === "s.whatsapp.net" ? identity.user : null;
-      if (phone !== this.testNumber) {
+      runtime.verifying = true;
+      this.store.updateConnection(id, "verifying", true, runtime.phone);
+      let destination;
+      try {
+        destination = await timeout(verifiedSelfDestination(socket, this.testNumber), 18_000);
+      } catch {
+        if (this.running.get(id) === runtime && runtime.socket === socket) this.fail(id, runtime, "identidade_indisponivel");
+        return;
+      }
+      if (this.running.get(id) !== runtime || runtime.socket !== socket) return;
+      runtime.verifying = false;
+      if (!destination) {
         await this.disconnect(id, "service", "numero_nao_autorizado");
         return;
       }
       auth.save();
-      runtime.phone = phone;
+      runtime.phone = this.testNumber;
+      runtime.destination = destination;
       runtime.ready = true;
       runtime.retries = 0;
-      this.store.updateConnection(id, "connected", true, phone);
+      this.store.updateConnection(id, "connected", true, runtime.phone);
       this.store.event(id, "service", "connected");
       return;
     }
@@ -189,7 +233,7 @@ export class Connections {
       const version = (runtime.qrVersion || 0) + 1;
       runtime.qrVersion = version;
       const image = await QRCode.toDataURL(qr, { width: 288, margin: 3, errorCorrectionLevel: "M" });
-      if (runtime.socket !== socket || runtime.ready || runtime.qrVersion !== version) return;
+      if (runtime.socket !== socket || runtime.ready || runtime.verifying || runtime.qrVersion !== version) return;
       runtime.qr = image;
       runtime.expires = Math.min(Date.now() + 20_000, runtime.deadline);
       if (this.store.connection(id).status !== "pairing") this.store.event(id, "service", "pairing");
@@ -220,6 +264,7 @@ export class Connections {
     if (this.closing.has(id)) return { revoked: false };
     this.closing.add(id);
     const socket = this.stopRuntime(id);
+    const linkedOnDevice = Boolean(socket?.user || connection.phone);
     let revoked = false;
     try {
       this.store.disconnect(id, actor, reason);
@@ -233,7 +278,7 @@ export class Connections {
       socket?.end(undefined);
       this.closing.delete(id);
     }
-    if (!revoked && connection.phone) this.store.event(id, actor, "unlink_on_phone");
+    if (!revoked && linkedOnDevice) this.store.event(id, actor, "unlink_on_phone");
     return { revoked };
   }
 
@@ -245,14 +290,14 @@ export class Connections {
     this.sending = true;
     try {
       const runtime = this.running.get(item.connection_id);
-      if (!runtime?.ready || item.phone !== this.testNumber) {
+      if (!runtime?.ready || !runtime.destination || runtime.phone !== this.testNumber || item.phone !== this.testNumber) {
         this.store.finish(item, "failed", "destino_nao_autorizado");
         return;
       }
       const text = this.store.unseal(item.content, item.id);
       let message;
       try {
-        message = await timeout(runtime.socket.sendMessage(`${item.phone}@s.whatsapp.net`, { text }), 20_000);
+        message = await timeout(runtime.socket.sendMessage(runtime.destination, { text }), 20_000);
       } catch {
         this.store.finish(item, "unknown", "resposta_indisponivel");
         return;

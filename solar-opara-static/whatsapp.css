@@ -21,12 +21,13 @@
 .wa-qr figcaption { max-width: 38ch; color: var(--panel-muted); font-size: .83rem; }
 .wa-badge { display: inline-block; width: max-content; border-radius: 999px; background: #eceff2; color: #394151; padding: 5px 9px; font-size: .75rem; font-weight: 650; }
 .wa-badge:is([data-state="connected"], [data-state="delivered"], [data-state="sent"]) { background: #e5f4ec; color: #22533e; }
-.wa-badge:is([data-state="reconnecting"], [data-state="pairing"], [data-state="unknown"], [data-state="queued"]) { background: #fbefd7; color: #664416; }
+.wa-badge:is([data-state="reconnecting"], [data-state="pairing"], [data-state="verifying"], [data-state="unknown"], [data-state="queued"]) { background: #fbefd7; color: #664416; }
 .wa-badge:is([data-state="failed"], [data-state="error"]) { background: #fae8e7; color: #822d29; }
 .wa-entries li, .wa-recipient-list li { border-top: 1px solid var(--panel-border); padding: 10px 0; }
 .wa-recipient-list { margin-top: 12px; }
 .wa-page button:disabled { opacity: .5; cursor: default; }
 .wa-history p { margin: 0; }
+.wa-send-hint { margin: 0 0 12px; font-size: .85rem; }
 @media (max-width: 930px) {
   .wa-layout { grid-template-columns: 1fr; gap: 0; }
 }

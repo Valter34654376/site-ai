@@ -1,6 +1,6 @@
 const statusLabels = {
   disconnected: "Desconectada", connecting: "Conectando", pairing: "Aguardando leitura",
-  reconnecting: "Reconectando", connected: "Conectada", error: "Erro de conexão",
+  verifying: "Conferindo número", reconnecting: "Reconectando", connected: "Conectada", error: "Erro de conexão",
   queued: "Na fila", sending: "Enviando", sent: "Enviado ao WhatsApp", delivered: "Entrega confirmada",
   failed: "Falhou", unknown: "Resultado incerto", cancelled: "Cancelado",
 };
@@ -15,7 +15,8 @@ const eventLabels = {
 };
 
 const reasons = {
-  numero_nao_autorizado: "Número diferente do autorizado", qr_expirado: "Tempo para leitura encerrado",
+  numero_nao_autorizado: "O WhatsApp não confirmou o número autorizado", qr_expirado: "Tempo para leitura encerrado",
+  identidade_indisponivel: "A conferência do número ficou indisponível. Tente novamente.",
   armazenamento: "Erro de armazenamento", conexao: "Erro do provedor",
   tentativas_esgotadas: "Limite de tentativas atingido", sessao_indisponivel: "Vinculação necessária",
   desconectado: "Sessão desconectada", interrupcao: "Serviço reiniciado durante o envio",
@@ -53,6 +54,7 @@ export function renderWhatsApp(allowed) {
         </section>
         <section class="card" aria-labelledby="wa-send">
           <h2 id="wa-send">Envio de teste</h2>
+          <p class="muted wa-send-hint" data-wa-send-hint hidden></p>
           <form data-wa-form="messages">
             <label>Conexão<select name="connectionId" required><option value="">Selecione</option></select></label>
             <label>Destinatário<select name="recipientId" required><option value="">Selecione</option></select></label>
@@ -114,7 +116,7 @@ export function bindWhatsApp(page, { sessionToken, esc, notify }) {
       const qr = typeof item.qr === "string" && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(item.qr) ? item.qr : null;
       const active = Boolean(item.enabled);
       const action = active || item.status === "error" ? `<button type="button" class="btn gray" data-wa-action="disconnect" data-wa-id="${esc(item.id)}">Desconectar</button>` : "";
-      const connect = active ? "" : `<button type="button" class="btn" data-wa-action="connect" data-wa-id="${esc(item.id)}"${data.testNumber ? "" : " disabled"}>Gerar QR Code</button>`;
+      const connect = active ? "" : `<button type="button" class="btn" data-wa-action="connect" data-wa-id="${esc(item.id)}"${data.testNumber ? "" : " disabled"}>${item.status === "error" ? "Tentar novamente" : "Gerar QR Code"}</button>`;
       return `<li class="wa-connection">
         <div class="wa-connection-head"><div><strong>${esc(item.label)}</strong>${item.phone ? `<span>+${esc(item.phone)}</span>` : ""}</div>
         <span class="wa-badge" data-state="${esc(item.status)}">${esc(statusLabels[item.status] || item.status)}</span></div>
@@ -124,8 +126,16 @@ export function bindWhatsApp(page, { sessionToken, esc, notify }) {
     }).join("");
     const eligible = data.connections.filter(item => item.enabled && item.phone === data.testNumber);
     const recipients = data.recipients.filter(item => item.phone === data.testNumber);
+    const hint = find("[data-wa-send-hint]");
+    const awaiting = data.connections.some(item => item.status === "verifying");
+    hint.textContent = awaiting ? "Aguarde enquanto o WhatsApp confirma o número."
+      : !eligible.length ? "Vincule a conexão por QR Code para liberar o envio."
+      : !recipients.length ? "Cadastre o número autorizado como destinatário."
+      : !eligible.some(item => item.status === "connected") ? "A fila enviará a mensagem quando a conexão voltar."
+      : "";
+    hint.hidden = !data.testNumber || !hint.textContent;
     updateSelect(send.elements.connectionId, eligible, item => item.label);
-    updateSelect(send.elements.recipientId, recipients, item => item.name);
+    updateSelect(send.elements.recipientId, recipients, item => `${item.name} (+${item.phone})`);
     if (!send.dataset.sending) send.querySelector("button").disabled = !eligible.length || !recipients.length;
     find("[data-wa-recipients]").innerHTML = data.recipients.length
       ? data.recipients.map(item => `<li><strong>${esc(item.name)}</strong><span>+${esc(item.phone)}</span></li>`).join("")
