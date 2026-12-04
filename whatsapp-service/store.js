@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID }
 import { DatabaseSync } from "node:sqlite";
 
 const minute = 60_000;
+const activityActor = "solar_activity";
 
 export class ApiError extends Error {
   constructor(status, message) {
@@ -165,6 +166,15 @@ export class Store {
     });
   }
 
+  queueActivity({ connectionId, text, requestKey, testNumber }) {
+    if (!testNumber) throw new ApiError(409, "Avise apenas no número autorizado.");
+    const previous = this.db.prepare("SELECT id, status FROM messages WHERE request_key = ? AND actor = ?").get(requestKey, activityActor);
+    if (previous) return { ...previous, duplicate: true };
+    const recipient = this.db.prepare("SELECT id FROM recipients WHERE phone = ?").get(testNumber)
+      || this.addRecipient("Avisos do Solar Opará", testNumber, activityActor);
+    return this.queue({ connectionId, recipientId: recipient.id, text, requestKey, actor: activityActor, testNumber });
+  }
+
   queue({ connectionId, recipientId, text, requestKey, actor, testNumber, now = Date.now() }) {
     if (!testNumber) throw new ApiError(409, "Aguardando autorização do número de teste.");
     const fingerprint = createHmac("sha256", this.key).update(text).digest("hex");
@@ -182,7 +192,7 @@ export class Store {
       const recipient = this.db.prepare("SELECT phone FROM recipients WHERE id = ?").get(recipientId);
       if (!recipient) throw new ApiError(404, "Destinatário não encontrado.");
       if (recipient.phone !== testNumber) throw new ApiError(403, "No modo de teste, o destinatário precisa ser o próprio número autorizado.");
-      const recent = this.db.prepare(`SELECT id, status FROM messages WHERE connection_id = ? AND recipient_id = ?
+      const recent = actor === activityActor ? null : this.db.prepare(`SELECT id, status FROM messages WHERE connection_id = ? AND recipient_id = ?
         AND fingerprint = ? AND created_at > ? AND status NOT IN ('failed', 'cancelled') ORDER BY created_at DESC LIMIT 1`)
         .get(connectionId, recipientId, fingerprint, now - 5 * minute);
       if (recent) {

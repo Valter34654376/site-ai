@@ -1,0 +1,99 @@
+import { ApiError } from "./store.js";
+
+const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const localDay = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: "America/Sao_Paulo" });
+const calendarDay = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: "UTC" });
+const eventKey = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+
+const display = value => String(value ?? "").replace(/[\x00-\x1F\x7F*_~`]/g, " ").trim().slice(0, 84);
+const day = (value, dateOnly = true) => {
+  if (!value) return null;
+  const date = new Date(dateOnly ? `${value}T00:00:00Z` : value);
+  return Number.isNaN(date.getTime()) ? null : (dateOnly ? calendarDay : localDay).format(date);
+};
+
+export function activityMessage(kind, payload) {
+  const titles = { contract_created: "Novo contrato", payment_confirmed: "Pagamento confirmado", booking_approved: "Solicitação de evento aprovada" };
+  if (!Object.hasOwn(titles, kind) || !payload || typeof payload !== "object") throw new Error("Evento de WhatsApp inválido.");
+  const amount = payload.amount != null ? Number(payload.amount) : NaN;
+  const fields = [
+    ["Cliente", display(payload.client)],
+    ["Evento", display(payload.event)],
+    ["Data do evento", day(payload.event_date)],
+    ["Valor", Number.isFinite(amount) ? currency.format(amount) : null],
+    ["Forma de pagamento", display(payload.method)],
+    ["Recebido em", day(payload.paid_at, false)],
+  ];
+  return ["*Solar Opará | Aviso do painel*", "Olá, Valter!", "", `*${titles[kind]}*`,
+    ...fields.filter(([, value]) => value).map(([label, value]) => `${label} · ${value}`)].join("\n");
+}
+
+export function startActivityNotifications({ store, supabase, publishableKey, testNumber, token, target }) {
+  if (!token && !target) return () => {};
+  if (!/^[a-f0-9]{64}$/.test(token || "") || !testNumber || target !== testNumber) {
+    console.warn("Avisos automáticos do WhatsApp aguardam configuração do destino autorizado.");
+    return () => {};
+  }
+  const endpoint = new URL("/rest/v1/rpc/so_whatsapp_dispatch_activities", supabase);
+  let busy = false;
+  let stopped = false;
+  let validated = false;
+  let unavailable = false;
+
+  async function dispatch(ids = []) {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { apikey: publishableKey, "content-type": "application/json" },
+      body: JSON.stringify({ p_key: token, p_ack: ids }),
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error("Fila do Supabase indisponível.");
+    const data = await response.json();
+    if (!Array.isArray(data)) throw new Error("Resposta de fila inesperada.");
+    if (!validated || unavailable) console.info("WhatsApp: fila de avisos autorizada.");
+    validated = true;
+    unavailable = false;
+    return data;
+  }
+
+  async function tick() {
+    if (stopped || busy) return;
+    const connection = store.connections().find(row => row.enabled && row.phone === target && row.status === "connected");
+    if (!connection) return;
+    busy = true;
+    const ack = [];
+    try {
+      try {
+        for (const event of await dispatch()) {
+          if (stopped) break;
+          if (!eventKey.test(event.id)) throw new Error("Chave de evento inválida.");
+          store.queueActivity({
+            requestKey: event.id,
+            connectionId: connection.id,
+            text: activityMessage(event.kind, event.payload),
+            testNumber: target,
+          });
+          ack.push(event.id);
+        }
+      } catch (error) {
+        if (!(error instanceof ApiError && [409, 429].includes(error.status))) throw error;
+      } finally {
+        if (ack.length) await dispatch(ack);
+      }
+    } catch {
+      if (!unavailable) console.warn("WhatsApp: fila de avisos temporariamente indisponível.");
+      unavailable = true;
+    } finally {
+      busy = false;
+    }
+  }
+
+  const timer = setInterval(tick, 10_000);
+  timer.unref();
+  void tick();
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
+}

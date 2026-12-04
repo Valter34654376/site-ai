@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Connections } from "./connections.js";
+import { startActivityNotifications } from "./notifications.js";
 import { ApiError, phoneNumber, Store } from "./store.js";
 
 process.umask(0o077);
@@ -157,8 +158,12 @@ const server = createServer({ requestTimeout: 15_000, headersTimeout: 8000, maxH
 });
 
 connections.restore();
+const stopActivityNotifications = startActivityNotifications({
+  store, supabase, publishableKey, testNumber, token: env.WA_NOTIFY_TOKEN, target: env.WA_NOTIFY_TARGET,
+});
 server.listen(Number(env.PORT || 8080), "::", () => console.log("Central de WhatsApp pronta."));
 function shutdown() {
+  stopActivityNotifications();
   connections.stop();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 5000).unref();

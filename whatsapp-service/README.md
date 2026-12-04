@@ -47,3 +47,18 @@ conteúdos pendentes são criptografados com AES-256-GCM. O serviço descarta o
 texto após processar a fila e mantém metadados no histórico. Pare o serviço antes
 de restaurar um backup do volume. Baileys usa um protocolo não oficial, sujeito
 a alterações, interrupções e restrições impostas pelo WhatsApp.
+
+## Avisos do painel
+
+A migração `whatsapp_activity_outbox` registra contratos novos, pagamentos
+confirmados e aprovações de solicitações de evento. Ela começa a capturar
+eventos quando o hash SHA-256 da chave do despachante é instalado em
+`solar_wa_activity.config`. O serviço usa a mesma chave aleatória em
+`WA_NOTIFY_TOKEN` e o número exclusivo autorizado em `WA_NOTIFY_TARGET`.
+O destino precisa coincidir com o número da sessão validada.
+
+Os eventos esperam no Supabase enquanto a central está desconectada. Ao
+transferir cada aviso para a fila local, o serviço usa o ID do evento como
+chave de idempotência e elimina o conteúdo do evento no Supabase. Confira
+aceite e entrega no histórico da central. O modelo de mensagem fica em
+`notifications.js`.
