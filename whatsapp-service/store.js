@@ -51,6 +51,9 @@ export class Store {
       CREATE INDEX IF NOT EXISTS message_attempts ON messages(connection_id, started_at);
       CREATE INDEX IF NOT EXISTS message_duplicates ON messages(connection_id, recipient_id, fingerprint, created_at);
       CREATE UNIQUE INDEX IF NOT EXISTS message_provider ON messages(connection_id, provider_id) WHERE provider_id IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS duplicate_requests (
+        request_key TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES messages(id), actor TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY, connection_id TEXT REFERENCES connections(id),
         actor TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL
@@ -166,7 +169,9 @@ export class Store {
     if (!testNumber) throw new ApiError(409, "Aguardando autorização do número de teste.");
     const fingerprint = createHmac("sha256", this.key).update(text).digest("hex");
     return this.transaction(() => {
-      const previous = this.db.prepare("SELECT id, status, connection_id, recipient_id, fingerprint, actor FROM messages WHERE request_key = ?").get(requestKey);
+      const previous = this.db.prepare(`SELECT id, status, connection_id, recipient_id, fingerprint, actor FROM messages WHERE request_key = ?
+        UNION ALL SELECT m.id, m.status, m.connection_id, m.recipient_id, m.fingerprint, d.actor
+        FROM duplicate_requests d JOIN messages m ON m.id = d.message_id WHERE d.request_key = ?`).get(requestKey, requestKey);
       if (previous) {
         if (previous.connection_id !== connectionId || previous.recipient_id !== recipientId ||
           previous.fingerprint !== fingerprint || previous.actor !== actor) throw new ApiError(409, "Chave de envio já usada.");
@@ -180,7 +185,10 @@ export class Store {
       const recent = this.db.prepare(`SELECT id, status FROM messages WHERE connection_id = ? AND recipient_id = ?
         AND fingerprint = ? AND created_at > ? AND status NOT IN ('failed', 'cancelled') ORDER BY created_at DESC LIMIT 1`)
         .get(connectionId, recipientId, fingerprint, now - 5 * minute);
-      if (recent) return { ...recent, duplicate: true };
+      if (recent) {
+        this.db.prepare("INSERT INTO duplicate_requests VALUES (?, ?, ?)").run(requestKey, recent.id, actor);
+        return { ...recent, duplicate: true };
+      }
       const count = this.db.prepare("SELECT count(*) AS total FROM messages WHERE created_at > ?").get(now - 60 * minute).total;
       if (count >= 20) throw new ApiError(429, "Limite de 20 envios por hora atingido.");
       const queued = this.db.prepare("SELECT count(*) AS total FROM messages WHERE status IN ('queued','sending')").get().total;

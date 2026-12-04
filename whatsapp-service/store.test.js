@@ -46,7 +46,10 @@ test("locks pilot sends, deduplicates, spaces claims, and never retries a send i
     assert.throws(() => store.queue({ ...values, recipientId: other }), /próprio/);
     const first = store.queue(values);
     assert.equal(store.queue(values).id, first.id);
-    assert.equal(store.queue({ ...values, requestKey: randomUUID() }).id, first.id);
+    const alias = { ...values, requestKey: randomUUID() };
+    assert.equal(store.queue(alias).id, first.id);
+    assert.equal(store.queue({ ...alias, now: Date.now() + 600_000 }).id, first.id);
+    assert.throws(() => store.queue({ ...alias, text: "outro texto" }), /já usada/);
     assert.throws(() => store.queue({ ...values, text: "outro texto" }), /já usada/);
     const next = store.queue({ ...values, requestKey: randomUUID(), text: "segundo teste" });
     const claim = store.claim([connectionId]);

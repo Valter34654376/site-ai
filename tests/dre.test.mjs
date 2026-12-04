@@ -28,9 +28,12 @@ test("DRE period is one calendar month and defaults using São Paulo time", () =
   assert.throws(() => drePeriod("todos"), /mês de referência/);
 });
 
-test("DRE totals every registered movement within its local month and excludes reversals", async () => {
+test("DRE totals closed months and excludes reversals and future movements from the current month", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-01T03:00:00Z") });
   const payment = (id, paid_at, amount, method = "PIX", reversed = false) => ({ id, paid_at, amount, method, reversed });
   const db = readClient({
+    so_contracts: [],
+    so_receivables: [],
     so_payments: [
       payment("1", "2026-12-01T02:59:59Z", "87.89"),
       payment("2", "2026-12-01T03:00:00Z", "20.10"),
@@ -59,4 +62,8 @@ test("DRE totals every registered movement within its local month and excludes r
   ]);
   const november = await loadDre(db, drePeriod("2026-11"));
   assert.deepEqual([november.revenue, november.costs, november.result], [8789, 5000, 3789]);
+
+  t.mock.timers.setTime(Date.parse("2026-12-04T15:00:00Z"));
+  const current = await loadDre(db, drePeriod("2026-12"));
+  assert.deepEqual([current.revenue, current.costs, current.result], [5055, 331, 4724]);
 });
