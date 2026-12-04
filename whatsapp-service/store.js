@@ -170,30 +170,56 @@ export class Store {
     });
   }
 
+  notificationRecipient(defaultPhone) {
+    return this.db.prepare(`SELECT id, name, phone FROM recipients
+      WHERE id = (SELECT value FROM metadata WHERE name = 'notification_recipient')`).get()
+      || this.db.prepare("SELECT id, name, phone FROM recipients WHERE phone = ?").get(defaultPhone)
+      || (defaultPhone ? { phone: defaultPhone } : null);
+  }
+
+  setNotificationRecipient(id, actor, defaultPhone, senderNumber) {
+    return this.transaction(() => {
+      const recipient = this.db.prepare("SELECT id, name, phone FROM recipients WHERE id = ?").get(id);
+      if (!recipient) throw new ApiError(404, "Destinatário não encontrado.");
+      if (recipient.phone === senderNumber) throw new ApiError(400, "Escolha um destinatário diferente do WhatsApp remetente.");
+      if (recipient.phone === this.notificationRecipient(defaultPhone)?.phone) return recipient;
+      if (this.db.prepare("SELECT 1 FROM messages WHERE status = 'sending' LIMIT 1").get()) {
+        throw new ApiError(409, "Aguarde o envio em andamento antes de trocar o destinatário.");
+      }
+      this.db.prepare(`INSERT INTO metadata VALUES ('notification_recipient', ?)
+        ON CONFLICT DO UPDATE SET value = excluded.value`).run(id);
+      this.db.prepare(`UPDATE messages SET status = 'cancelled', detail = 'destino_alterado', content = NULL, updated_at = ?
+        WHERE status = 'queued' AND recipient_id != ?`).run(Date.now(), id);
+      this.db.prepare("UPDATE activity_buffer SET content = NULL WHERE content IS NOT NULL AND destination != ?").run(recipient.phone);
+      this.event(null, actor, "notification_recipient_changed", id);
+      return recipient;
+    });
+  }
+
   stageActivity(requestKey, text, destination) {
     this.db.prepare("INSERT INTO activity_buffer VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING")
       .run(requestKey, destination, this.seal(text, "activity:" + requestKey), Date.now());
   }
 
-  flushActivities(connectionId, testNumber) {
-    const pending = this.db.prepare("SELECT request_key, content FROM activity_buffer WHERE destination = ? AND content IS NOT NULL ORDER BY created_at LIMIT 10").all(testNumber);
+  flushActivities(connectionId, senderNumber, recipientNumber) {
+    const pending = this.db.prepare("SELECT request_key, content FROM activity_buffer WHERE destination = ? AND content IS NOT NULL ORDER BY created_at LIMIT 10").all(recipientNumber);
     for (const row of pending) {
-      this.queueActivity({ requestKey: row.request_key, connectionId, testNumber, text: this.unseal(row.content, "activity:" + row.request_key) });
+      this.queueActivity({ requestKey: row.request_key, connectionId, senderNumber, recipientNumber, text: this.unseal(row.content, "activity:" + row.request_key) });
       this.db.prepare("UPDATE activity_buffer SET content = NULL WHERE request_key = ?").run(row.request_key);
     }
   }
 
-  queueActivity({ connectionId, text, requestKey, testNumber }) {
-    if (!testNumber) throw new ApiError(409, "Avise apenas no número autorizado.");
+  queueActivity({ connectionId, text, requestKey, senderNumber, recipientNumber }) {
+    if (!recipientNumber) throw new ApiError(409, "Configure o destinatário dos avisos.");
     const previous = this.db.prepare("SELECT id, status FROM messages WHERE request_key = ? AND actor = ?").get(requestKey, activityActor);
     if (previous) return { ...previous, duplicate: true };
-    const recipient = this.db.prepare("SELECT id FROM recipients WHERE phone = ?").get(testNumber)
-      || this.addRecipient("Avisos do Solar Opará", testNumber, activityActor);
-    return this.queue({ connectionId, recipientId: recipient.id, text, requestKey, actor: activityActor, testNumber });
+    const recipient = this.db.prepare("SELECT id FROM recipients WHERE phone = ?").get(recipientNumber)
+      || this.addRecipient("Avisos do Solar Opará", recipientNumber, activityActor);
+    return this.queue({ connectionId, recipientId: recipient.id, text, requestKey, actor: activityActor, senderNumber, recipientNumber });
   }
 
-  queue({ connectionId, recipientId, text, requestKey, actor, testNumber, now = Date.now() }) {
-    if (!testNumber) throw new ApiError(409, "Aguardando autorização do número de teste.");
+  queue({ connectionId, recipientId, text, requestKey, actor, senderNumber, recipientNumber, now = Date.now() }) {
+    if (!senderNumber || !recipientNumber) throw new ApiError(409, "Aguardando autorização do remetente e do destinatário.");
     const fingerprint = createHmac("sha256", this.key).update(text).digest("hex");
     return this.transaction(() => {
       const previous = this.db.prepare(`SELECT id, status, connection_id, recipient_id, fingerprint, actor FROM messages WHERE request_key = ?
@@ -205,10 +231,10 @@ export class Store {
         return { id: previous.id, status: previous.status, duplicate: true };
       }
       const connection = this.connection(connectionId);
-      if (!connection.enabled || connection.phone !== testNumber) throw new ApiError(409, "Vincule a conexão ao número de teste autorizado.");
+      if (!connection.enabled || connection.phone !== senderNumber) throw new ApiError(409, "Vincule o WhatsApp remetente autorizado.");
       const recipient = this.db.prepare("SELECT phone FROM recipients WHERE id = ?").get(recipientId);
       if (!recipient) throw new ApiError(404, "Destinatário não encontrado.");
-      if (recipient.phone !== testNumber) throw new ApiError(403, "No modo de teste, o destinatário precisa ser o próprio número autorizado.");
+      if (recipient.phone !== recipientNumber) throw new ApiError(403, "Selecione o contato configurado como destinatário dos avisos.");
       const recent = actor === activityActor ? null : this.db.prepare(`SELECT id, status FROM messages WHERE connection_id = ? AND recipient_id = ?
         AND fingerprint = ? AND created_at > ? AND status NOT IN ('failed', 'cancelled') ORDER BY created_at DESC LIMIT 1`)
         .get(connectionId, recipientId, fingerprint, now - 5 * minute);

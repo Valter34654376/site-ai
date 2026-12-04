@@ -18,10 +18,12 @@ const supabase = new URL(env.SUPABASE_URL);
 const publishableKey = env.SUPABASE_PUBLISHABLE_KEY;
 if (supabase.protocol !== "https:" || !publishableKey?.startsWith("sb_publishable_")) throw new Error("Configuração da autenticação ausente.");
 if (!/^[a-f0-9]{64}$/i.test(env.WA_INTERNAL_TOKEN || "")) throw new Error("Defina WA_INTERNAL_TOKEN com 32 bytes aleatórios.");
-const testNumber = env.WA_TEST_NUMBER ? phoneNumber(env.WA_TEST_NUMBER) : null;
+const sender = env.WA_SENDER_NUMBER || env.WA_TEST_NUMBER;
+const senderNumber = sender ? phoneNumber(sender) : null;
+const defaultRecipient = env.WA_NOTIFY_TARGET ? phoneNumber(env.WA_NOTIFY_TARGET) : senderNumber;
 mkdirSync(dataPath, { recursive: true, mode: 0o700 });
 const store = new Store(join(dataPath, "whatsapp.sqlite"), env.WA_STORAGE_KEY);
-const connections = new Connections(store, testNumber);
+const connections = new Connections(store, senderNumber, defaultRecipient);
 const phoneAlerts = new PhoneAlerts(store, {
   owner: env.WA_PUSH_OWNER, publicKey: env.WA_PUSH_PUBLIC_KEY, privateKey: env.WA_PUSH_PRIVATE_KEY, origin: panelOrigin,
 });
@@ -109,7 +111,8 @@ function enqueue(body, actor) {
     requestKey: identifier(body.requestKey),
     text: cleanText(body.text, 500),
     actor,
-    testNumber,
+    senderNumber,
+    recipientNumber: store.notificationRecipient(defaultRecipient)?.phone,
   });
 }
 
@@ -118,6 +121,10 @@ const actions = new Map([
   ["/api/whatsapp/connect", (body, actor) => connections.start(identifier(body.id), actor)],
   ["/api/whatsapp/disconnect", (body, actor) => connections.disconnect(identifier(body.id), actor)],
   ["/api/whatsapp/recipients", (body, actor) => store.addRecipient(cleanText(body.name, 80), phoneNumber(body.phone), actor)],
+  ["/api/whatsapp/notification-recipient", (body, actor) => {
+    if (body.authorized !== true) throw new ApiError(400, "Confirme a autorização do contato para receber os avisos.");
+    return store.setNotificationRecipient(identifier(body.recipientId), actor, defaultRecipient, senderNumber);
+  }],
   ["/api/whatsapp/messages", enqueue],
   ["/api/whatsapp/push-subscribe", (body, actor) => phoneAlerts.subscribe(actor, body)],
   ["/api/whatsapp/push-unsubscribe", (body, actor) => phoneAlerts.unsubscribe(actor, body.endpoint)],
@@ -168,10 +175,17 @@ const server = createServer({ requestTimeout: 15_000, headersTimeout: 8000, maxH
   }
 });
 
+const senderLabel = env.WA_SENDER_LABEL?.trim();
+if (senderLabel && senderNumber) {
+  const existing = store.connections();
+  if (existing.length < 5 && !existing.some(row => row.label === senderLabel)) {
+    store.addConnection(cleanText(senderLabel, 64), "service");
+  }
+}
 connections.restore();
 const stopPhoneAlerts = phoneAlerts.start();
 const stopActivityNotifications = startActivityNotifications({
-  store, phoneAlerts, supabase, publishableKey, testNumber, token: env.WA_NOTIFY_TOKEN, target: env.WA_NOTIFY_TARGET,
+  store, phoneAlerts, supabase, publishableKey, senderNumber, defaultRecipient, token: env.WA_NOTIFY_TOKEN,
 });
 server.listen(Number(env.PORT || 8080), "::", () => console.log("Central de WhatsApp pronta."));
 function shutdown() {

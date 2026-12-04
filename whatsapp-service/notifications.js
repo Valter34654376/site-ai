@@ -12,7 +12,7 @@ const day = (value, dateOnly = true) => {
   return Number.isNaN(date.getTime()) ? null : (dateOnly ? calendarDay : localDay).format(date);
 };
 
-export function activityMessage(kind, payload) {
+export function activityMessage(kind, payload, recipientName = "Valter") {
   const titles = { contract_created: "Novo contrato", payment_confirmed: "Pagamento confirmado", booking_approved: "Solicitação de evento aprovada" };
   if (!Object.hasOwn(titles, kind) || !payload || typeof payload !== "object") throw new Error("Evento de WhatsApp inválido.");
   const amount = payload.amount != null ? Number(payload.amount) : NaN;
@@ -24,14 +24,15 @@ export function activityMessage(kind, payload) {
     ["Forma de pagamento", display(payload.method)],
     ["Recebido em", day(payload.paid_at, false)],
   ];
-  return ["*Solar Opará | Aviso do painel*", "Olá, Valter!", "", `*${titles[kind]}*`,
+  const name = display(recipientName);
+  return ["*Solar Opará | Aviso do painel*", name ? `Olá, ${name}!` : "Olá!", "", `*${titles[kind]}*`,
     ...fields.filter(([, value]) => value).map(([label, value]) => `${label} · ${value}`)].join("\n");
 }
 
-export function startActivityNotifications({ store, phoneAlerts, supabase, publishableKey, testNumber, token, target }) {
-  if (!token && !target) return () => {};
-  if (!/^[a-f0-9]{64}$/.test(token || "") || !testNumber || target !== testNumber) {
-    console.warn("Avisos automáticos do WhatsApp aguardam configuração do destino autorizado.");
+export function startActivityNotifications({ store, phoneAlerts, supabase, publishableKey, senderNumber, defaultRecipient, token }) {
+  if (!token) return () => {};
+  if (!/^[a-f0-9]{64}$/.test(token) || !senderNumber) {
+    console.warn("Avisos automáticos do WhatsApp aguardam configuração do remetente autorizado.");
     return () => {};
   }
   const endpoint = new URL("/rest/v1/rpc/so_whatsapp_dispatch_activities", supabase);
@@ -63,12 +64,14 @@ export function startActivityNotifications({ store, phoneAlerts, supabase, publi
     const ack = [];
     try {
       try {
-        for (const event of await dispatch()) {
+        const events = await dispatch();
+        const recipient = store.notificationRecipient(defaultRecipient);
+        for (const event of events) {
           if (stopped) break;
           if (!eventKey.test(event.id)) throw new Error("Chave de evento inválida.");
-          store.stageActivity(event.id, activityMessage(event.kind, event.payload), target);
+          if (recipient) store.stageActivity(event.id, activityMessage(event.kind, event.payload, recipient.name || ""), recipient.phone);
           phoneAlerts.enqueue(event.id, event.kind);
-          ack.push(event.id);
+          if (recipient) ack.push(event.id);
         }
       } finally {
         if (ack.length) await dispatch(ack);
@@ -78,8 +81,9 @@ export function startActivityNotifications({ store, phoneAlerts, supabase, publi
       unavailable = true;
     }
     try {
-      const connection = !stopped && store.connections().find(row => row.enabled && row.phone === target && row.status === "connected");
-      if (connection) store.flushActivities(connection.id, target);
+      const recipient = store.notificationRecipient(defaultRecipient);
+      const connection = !stopped && store.connections().find(row => row.enabled && row.phone === senderNumber && row.status === "connected");
+      if (connection && recipient) store.flushActivities(connection.id, senderNumber, recipient.phone);
     } catch (error) {
       if (!(error instanceof ApiError && [409, 429].includes(error.status))) console.warn("WhatsApp: transferência de avisos pendente.");
     } finally {

@@ -61,11 +61,11 @@ test("keeps automatic WhatsApp activity for the configured destination while the
     store.stageActivity(id, "Teste local de aviso", destination);
     store.stageActivity(id, "Teste local de aviso", destination);
     store.updateConnection(connection.id, "connected", true, other);
-    store.flushActivities(connection.id, other);
+    store.flushActivities(connection.id, other, other);
     assert.equal(store.summary().messages.length, 0);
     store.updateConnection(connection.id, "connected", true, destination);
-    store.flushActivities(connection.id, destination);
-    store.flushActivities(connection.id, destination);
+    store.flushActivities(connection.id, destination, destination);
+    store.flushActivities(connection.id, destination, destination);
     assert.equal(store.summary().messages.length, 1);
     assert.equal(store.summary().recipients[0].phone, destination);
   } finally {

@@ -16,15 +16,20 @@ Baileys 7 e Node.js 24, com uma réplica e volume em `/data`.
 - `PANEL_ORIGIN`, domínio HTTPS do painel. `SUPABASE_URL` e
   `SUPABASE_PUBLISHABLE_KEY`, do projeto usado na autenticação do painel.
 - `PORT=8080`. Verificação de saúde em `GET /health`.
-- `WA_TEST_NUMBER`, número exclusivo autorizado, com DDI e DDD, somente dígitos.
-  Sem essa variável, o serviço bloqueia vinculações e envios. O modo inicial
-  aceita uma sessão ativa e somente envio para o próprio número autorizado.
+- `WA_SENDER_NUMBER`, número autorizado a parear como remetente, com DDI e DDD.
+  O serviço aceita uma sessão ativa. Instalações anteriores usam `WA_TEST_NUMBER`
+  como remetente quando `WA_SENDER_NUMBER` está ausente.
+- `WA_SENDER_LABEL`, nome opcional da conexão que o serviço cadastra na central.
+- `WA_NOTIFY_TARGET`, destinatário inicial dos avisos, com DDI e DDD. O contato
+  escolhido pelo administrador no painel tem prioridade e persiste no volume.
 
 Em **WhatsApp**, crie uma conexão, clique em **Gerar QR Code** e, no aparelho
 autorizado, abra **Aparelhos conectados** e escolha **Conectar um aparelho**.
-Depois da confirmação, cadastre o próprio número como destinatário e use
-**Adicionar à fila**. Acompanhe o status no histórico e confirme a chegada no
-aparelho. Para testar persistência, reinicie apenas o serviço de WhatsApp na
+Em **Quem recebe os avisos**, selecione um contato autorizado ou cadastre um
+novo, depois clique em **Salvar destinatário**. Trocar o contato cancela os
+envios que ainda estejam na fila do destinatário anterior. Em **Envio de teste**,
+use **Adicionar à fila** e confira a chegada no aparelho. Para testar
+persistência, reinicie apenas o serviço de WhatsApp na
 Railway e aguarde a reconexão automática. Códigos expiram e são renovados durante
 a janela de vinculação. Ao desconectar sem acesso ao WhatsApp, remova também o
 dispositivo na lista de aparelhos conectados do telefone.
@@ -54,8 +59,9 @@ A migração `whatsapp_activity_outbox` registra contratos novos, pagamentos
 confirmados e aprovações de solicitações de evento. Ela começa a capturar
 eventos quando o hash SHA-256 da chave do despachante é instalado em
 `solar_wa_activity.config`. O serviço usa a mesma chave aleatória em
-`WA_NOTIFY_TOKEN` e o número exclusivo autorizado em `WA_NOTIFY_TARGET`.
-O destino precisa coincidir com o número da sessão validada.
+`WA_NOTIFY_TOKEN`. O serviço entrega os avisos pelo remetente verificado para
+o contato selecionado. Use números distintos para receber notificações de
+novas mensagens no app do WhatsApp.
 
 Os eventos esperam no Supabase enquanto a central está desconectada. Ao
 transferir cada aviso para a fila local, o serviço usa o ID do evento como

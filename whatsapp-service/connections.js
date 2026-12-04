@@ -21,6 +21,14 @@ function accountAddress(address) {
   return null;
 }
 
+export async function registeredAddress(socket, number) {
+  const results = await socket.onWhatsApp(number);
+  if (!Array.isArray(results)) throw new Error("Consulta de identidade indisponível.");
+  const addresses = new Set(results.filter(row => row.exists === true).map(row => accountAddress(row.jid)).filter(Boolean));
+  if (addresses.size > 1) throw new Error("Identidade do número ambígua.");
+  return [...addresses][0] ?? null;
+}
+
 export async function verifiedSelfDestination(socket, number) {
   const requested = `${number}@s.whatsapp.net`;
   const own = [socket.user?.id, socket.user?.phoneNumber, socket.user?.lid].map(accountAddress).filter(Boolean);
@@ -29,11 +37,7 @@ export async function verifiedSelfDestination(socket, number) {
   if (!own.length) throw new Error("Identidade da conta indisponível.");
 
   // Compare aliases resolved by WhatsApp itself. Never remove a Brazilian ninth digit by guesswork.
-  const results = await socket.onWhatsApp(number);
-  if (!Array.isArray(results)) throw new Error("Consulta de identidade indisponível.");
-  const addresses = new Set(results.filter(row => row.exists === true).map(row => accountAddress(row.jid)).filter(Boolean));
-  if (addresses.size > 1) return null;
-  const registered = [...addresses][0];
+  const registered = await registeredAddress(socket, number);
   if (registered && own.includes(registered)) return ownLid || registered;
 
   const candidate = registered || requested;
@@ -89,9 +93,10 @@ function authentication(store, id, active) {
 }
 
 export class Connections {
-  constructor(store, testNumber) {
+  constructor(store, senderNumber, defaultRecipient) {
     this.store = store;
-    this.testNumber = testNumber;
+    this.senderNumber = senderNumber;
+    this.defaultRecipient = defaultRecipient;
     this.running = new Map();
     this.closing = new Set();
     this.sending = false;
@@ -103,8 +108,8 @@ export class Connections {
     for (const connection of this.store.connections()) {
       if (!connection.enabled) continue;
       const saved = this.store.secret(connection.id, "credentials");
-      if (!this.testNumber || !saved || !decode(saved).me?.id ||
-        (connection.phone && connection.phone !== this.testNumber)) {
+      if (!this.senderNumber || !saved || !decode(saved).me?.id ||
+        (connection.phone && connection.phone !== this.senderNumber)) {
         this.store.disconnect(connection.id, "service", "sessao_indisponivel");
         continue;
       }
@@ -121,11 +126,12 @@ export class Connections {
       const { qr, expires } = this.running.get(row.id) || {};
       return { ...row, qr: expires > Date.now() ? qr : null, qr_expires_at: expires > Date.now() && qr ? expires : null };
     });
-    return { ...this.store.summary(), connections, testNumber: this.testNumber };
+    return { ...this.store.summary(), connections, senderNumber: this.senderNumber,
+      recipientNumber: this.store.notificationRecipient(this.defaultRecipient)?.phone ?? null };
   }
 
   start(id, actor) {
-    if (!this.testNumber) throw new ApiError(409, "Aguardando autorização do número de teste.");
+    if (!this.senderNumber) throw new ApiError(409, "Aguardando a configuração do WhatsApp remetente.");
     const connection = this.store.connection(id);
     if (this.closing.has(id)) throw new ApiError(409, "Aguarde o término da desconexão.");
     if (this.running.has(id)) return;
@@ -226,7 +232,7 @@ export class Connections {
       this.store.updateConnection(id, "verifying", true, runtime.phone);
       let destination;
       try {
-        destination = await timeout(verifiedSelfDestination(socket, this.testNumber), 18_000);
+        destination = await timeout(verifiedSelfDestination(socket, this.senderNumber), 18_000);
       } catch {
         if (this.running.get(id) === runtime && runtime.socket === socket) {
           console.warn("WhatsApp: consulta de identidade indisponível.");
@@ -242,7 +248,7 @@ export class Connections {
         return;
       }
       auth.save();
-      runtime.phone = this.testNumber;
+      runtime.phone = this.senderNumber;
       runtime.destination = destination;
       runtime.ready = true;
       runtime.retries = 0;
@@ -305,23 +311,41 @@ export class Connections {
   }
 
   async deliverNext() {
-    if (this.sending || !this.testNumber) return;
-    const candidates = [...this.running].filter(([, value]) => value.ready && value.phone === this.testNumber);
+    if (this.sending || !this.senderNumber) return;
+    const candidates = [...this.running].filter(([, value]) => value.ready && value.phone === this.senderNumber);
     const item = this.store.claim(candidates.map(([id]) => id));
     if (!item) return;
     this.sending = true;
     try {
       const runtime = this.running.get(item.connection_id);
-      if (!runtime?.ready || !runtime.destination || runtime.phone !== this.testNumber || item.phone !== this.testNumber) {
+      const authorized = () => item.phone === this.store.notificationRecipient(this.defaultRecipient)?.phone;
+      if (!runtime?.ready || !runtime.destination || runtime.phone !== this.senderNumber || !authorized()) {
+        this.store.finish(item, "failed", "destino_nao_autorizado");
+        return;
+      }
+      const socket = runtime.socket;
+      let destination = runtime.destination;
+      if (item.phone !== this.senderNumber) {
+        try {
+          destination = await timeout(registeredAddress(socket, item.phone), 18_000);
+        } catch {
+          this.store.finish(item, "failed", "consulta_destino_indisponivel");
+          return;
+        }
+      }
+      if (!destination) {
+        this.store.finish(item, "failed", "destino_sem_whatsapp");
+        return;
+      }
+      if (!runtime.ready || runtime.socket !== socket || this.running.get(item.connection_id) !== runtime || !authorized()) {
         this.store.finish(item, "failed", "destino_nao_autorizado");
         return;
       }
       const text = this.store.unseal(item.content, item.id);
-      const socket = runtime.socket;
       const providerId = generateMessageIDV2(socket.user?.id);
       this.store.registerProviderId(item.id, providerId);
       const reply = socket.waitForMessage(providerId, 65_000).catch(() => null);
-      const submitted = await timeout(socket.sendMessage(runtime.destination, { text }, { messageId: providerId }), 55_000)
+      const submitted = await timeout(socket.sendMessage(destination, { text }, { messageId: providerId }), 55_000)
         .then(message => message?.key?.id === providerId, () => false);
       const confirmation = messageAcknowledgment(await reply, providerId);
       const status = confirmation?.status ?? "unknown";

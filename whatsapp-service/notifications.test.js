@@ -27,7 +27,8 @@ test("retries the same activity id once while preserving two real events with eq
     const authorized = "5500991234567";
     const initial = store.addConnection("Teste local", "admin").id;
     store.updateConnection(initial, "connected", true, authorized);
-    const activity = { connectionId: initial, requestKey: randomUUID(), text: "Aviso local de pagamento", testNumber: authorized };
+    const activity = { connectionId: initial, requestKey: randomUUID(), text: "Aviso local de pagamento",
+      senderNumber: authorized, recipientNumber: authorized };
     const first = store.queueActivity(activity);
     assert.equal(store.queueActivity(activity).id, first.id);
     assert.notEqual(store.queueActivity({ ...activity, requestKey: randomUUID() }).id, first.id);
