@@ -161,17 +161,38 @@ export async function loadDre(client, period, contextPromise = loadDreContext(cl
 }
 
 // A single financial statement, derived exclusively from the loaded cash-basis reports.
+const receivableKeys=new Set(["due","settled","outstanding","overdue","upcoming","dueCount","outstandingCount","overdueCount","delinquency"]);
+const projectionKeys=new Set(["projectedReceipts","futureCosts","projectedBalance"]);
+export const dreFilterGroups=[
+  ["receitas","Receitas"],["despesas","Despesas"],["resultado","Resultado e margem"],
+  ["recebiveis","Contas a receber"],["indicadores","Indicadores complementares"],["projecao","Projeções"]
+];
+export function filterStatementRows(rows, selectedKeys) {
+  if (selectedKeys == null) return rows;
+  const keys=new Set(selectedKeys);
+  const groups=new Set(rows.filter(row=>!row.heading&&keys.has(row.key)).map(row=>row.group));
+  return rows.filter(row=>row.heading?groups.has(row.group):keys.has(row.key));
+}
+
+function filterControls(reports,{esc}) {
+  const rows=statementRows(reports).filter(row=>!row.heading);
+  return dreFilterGroups.map(([group,label])=>`<fieldset class="dre-filter-group">
+    <legend><label><input type="checkbox" data-dre-group="${group}" checked> ${esc(label)}</label></legend>
+    ${rows.filter(row=>row.group===group).map(row=>`<label><input type="checkbox" data-dre-key="${esc(row.key)}" checked> ${esc(row.label)}</label>`).join("")}
+  </fieldset>`).join("");
+}
+
 export function statementRows(reports) {
   const names = key => [...new Set(reports.flatMap(report => report[key].map(group => group.label)))].sort((a,b) => a.localeCompare(b,"pt-BR"));
   const groups = (key, kind) => names(key).map(label => ({
-    label, kind, values: reports.map(report => report[key].find(group => group.label === label)?.cents ?? 0)
+    label, kind, key:key+":"+label, group:key==="receiptGroups"?"receitas":"despesas", values: reports.map(report => report[key].find(group => group.label === label)?.cents ?? 0)
   }));
-  const total = (label, key, kind, id) => ({label, kind, id, values:reports.map(report => report[key])});
-  const extra = (label,key,kind="detail",type="money") => ({label,kind,values:reports.map(report=>{
+  const total = (label, key, kind, id) => ({label, kind, id, key, group:key==="revenue"?"receitas":key==="costs"?"despesas":"resultado", values:reports.map(report => report[key])});
+  const extra = (label,key,kind="detail",type="money") => ({label,kind,key,group:receivableKeys.has(key)?"recebiveis":projectionKeys.has(key)?"projecao":"indicadores",values:reports.map(report=>{
     const value=report.indicators?.[key];
     return value==null?"—":type==="count"?String(value):value;
   })});
-  const section = label => ({label,kind:"total",values:reports.map(()=>"")});
+  const section = (label,group) => ({label,kind:"total",heading:true,group,key:"heading:"+group,values:reports.map(()=>"")});
   return [
     total("(+) Receitas confirmadas","revenue","total","dreRevenue"),
     ...groups("receiptGroups","detail"),
@@ -179,7 +200,7 @@ export function statementRows(reports) {
     ...groups("expenseGroups","detail"),
     total("(=) Resultado do mês","result","result","dreResult"),
     total("Margem de caixa","margin","margin"),
-    section("CONTAS A RECEBER — vencimentos do mês"),
+    section("CONTAS A RECEBER — vencimentos do mês","recebiveis"),
     extra("Total de parcelas com vencimento no mês","due","total"),
     extra("Valor dessas parcelas já pago até a data-base","settled"),
     extra("Saldo a receber dessas parcelas","outstanding","total"),
@@ -189,7 +210,7 @@ export function statementRows(reports) {
     extra("Parcelas do mês com saldo","outstandingCount","detail","count"),
     extra("Parcelas vencidas do mês","overdueCount","detail","count"),
     extra("Inadimplência sobre parcelas do mês","delinquency","margin","text"),
-    section("INDICADORES COMPLEMENTARES"),
+    section("INDICADORES COMPLEMENTARES","indicadores"),
     extra("Eventos contratados (ativos ou concluídos)","activeEvents","detail","count"),
     extra("Saldo vencido acumulado (todos os meses)","overdueAll"),
     extra("Carteira total a receber (mês atual)","portfolioOpen","total"),
@@ -198,7 +219,7 @@ export function statementRows(reports) {
     extra("Recebimentos acumulados registrados","cumulativeReceipts"),
     extra("Despesas acumuladas registradas","cumulativeCosts"),
     extra("Saldo acumulado registrado","cumulativeBalance","total"),
-    section("PROJEÇÃO DO MÊS ATUAL — não realizada"),
+    section("PROJEÇÃO DO MÊS ATUAL — não realizada","projecao"),
     extra("Recebido + parcelas a vencer no mês","projectedReceipts"),
     extra("Despesas futuras já cadastradas","futureCosts"),
     extra("Saldo acumulado projetado, sem recuperar atrasados","projectedBalance","total")
@@ -223,10 +244,12 @@ export async function loadDreComparison(client, selectedReport) {
   return reports;
 }
 
-function statementTable(reports, selectedMonth, { money, esc }) {
+function statementTable(reports, selectedMonth, { money, esc }, selectedKeys) {
+  const rows=filterStatementRows(statementRows(reports),selectedKeys);
+  if (!rows.length) return '<p class="muted" role="status">Nenhum indicador selecionado. Marque os itens desejados acima.</p>';
   return `<div class="dre-table-scroll" tabindex="0" role="region" aria-label="Demonstrativo financeiro"><table class="dre-statement">
     <thead><tr><th scope="col">Descrição</th>${reports.map(r => `<th scope="col" class="dre-number${r.period.month===selectedMonth?" dre-selected":""}">${esc(r.period.label)}</th>`).join("")}</tr></thead>
-    <tbody>${statementRows(reports).map(row => `<tr class="dre-row-${row.kind}"><th scope="row">${esc(row.label)}</th>${row.values.map((value,i) => `<td${row.id&&reports[i].period.month===selectedMonth?' id="'+row.id+'"':""} class="dre-number${reports[i].period.month===selectedMonth?" dre-selected":""}${typeof value==="number"&&value<0?" dre-negative":""}">${typeof value==="number"?money(value/100):esc(value)}</td>`).join("")}</tr>`).join("")}</tbody>
+    <tbody>${rows.map(row => `<tr class="dre-row-${row.kind}"><th scope="row">${esc(row.label)}</th>${row.values.map((value,i) => `<td${row.id&&reports[i].period.month===selectedMonth?' id="'+row.id+'"':""} class="dre-number${reports[i].period.month===selectedMonth?" dre-selected":""}${typeof value==="number"&&value<0?" dre-negative":""}">${typeof value==="number"?money(value/100):esc(value)}</td>`).join("")}</tr>`).join("")}</tbody>
   </table></div>`;
 }
 
@@ -261,13 +284,26 @@ export function renderDre(period, report, { format, canWrite, latestMonth, expen
       <p class="muted" data-dre-comparison-status role="status"></p>
       ${report.indicators?"":'<p role="alert" class="muted">Indicadores complementares indisponíveis nesta consulta. Os valores de caixa continuam disponíveis; traços não significam zero.</p>'}
       <p class="muted">Data-base: ${dateBR(report.cutoff||period.end)}.</p>
+      <details class="dre-filter-panel" open>
+        <summary>Personalizar relatório <span data-dre-filter-count></span></summary>
+        <div class="dre-filter-toolbar">
+          <button type="button" class="btn small gray" data-dre-select-all>Selecionar tudo</button>
+          <button type="button" class="btn small gray" data-dre-select-none>Limpar seleção</button>
+        </div>
+        <div class="dre-filter-grid" data-dre-filters>${filterControls([report],format)}</div>
+        <fieldset class="dre-filter-details"><legend>Lançamentos detalhados do mês de referência (opcional)</legend>
+          <label><input type="checkbox" data-dre-include="receipts" checked> Recebimentos individuais</label>
+          <label><input type="checkbox" data-dre-include="expenses" checked> Despesas individuais</label>
+        </fieldset>
+        <p class="muted">A seleção determina quais informações aparecem no relatório e no PDF. Ocultar uma linha não altera os totais nem os dados cadastrados.</p>
+      </details>
       <div data-dre-statement>${statementTable([report],period.month,format)}</div>
-      <p class="muted dre-statement-note">Valores em reais, exceto contagens e percentuais. A comparação é somente visual; edição e PDF permanecem no mês de referência. ${dreContextNote}</p>
+      <p class="muted dre-statement-note">Valores em reais, exceto contagens e percentuais. O PDF respeita os indicadores e meses exibidos; lançamentos individuais e edição permanecem no mês de referência. ${dreContextNote}</p>
     </section>
-    <details class="dre-details"><summary>Recebimentos do mês (${report.receipts.length})</summary>
+    <details class="dre-details" data-dre-ledger="receipts"><summary>Recebimentos do mês (${report.receipts.length})</summary>
       ${ledger(report.receipts, { title: "Recebimentos cadastrados no mês (inclui datas futuras, se houver)", category: "Forma", field: "method", format, action: receiptAction })}
     </details>
-    <details class="dre-details"><summary>Despesas do mês (${report.expenses.length})</summary>
+    <details class="dre-details" data-dre-ledger="expenses"><summary>Despesas do mês (${report.expenses.length})</summary>
       ${ledger(report.expenses, { title: "Despesas cadastradas no mês (inclui datas futuras, se houver)", category: "Categoria", field: "categoryLabel", format, action: expenseAction,
         headerAction: canWrite ? '<button type="button" class="btn small gray" id="newExpense">+ Nova despesa</button>' : "" })}
     </details>
@@ -276,7 +312,7 @@ export function renderDre(period, report, { format, canWrite, latestMonth, expen
 
   return `<section class="dre-page" aria-labelledby="dreTitle">
     <header class="top"><div><h1 id="dreTitle">DRE mensal</h1><p class="muted">${dreBasis}</p></div>
-      ${report ? '<button type="button" class="btn" data-dre-pdf>Exportar PDF</button>' : ""}</header>
+      ${report ? '<button type="button" class="btn" data-dre-pdf>Exportar PDF da seleção</button>' : ""}</header>
     <div class="card dre-period">
       <div><h2>${period.label}</h2><p class="muted">${dateBR(period.start)} a ${dateBR(period.end)}</p></div>
       <div class="dre-period-controls">
@@ -308,46 +344,109 @@ export function bindDre(page, period, report, { latestMonth, changeMonth, loadPd
   };
   page.querySelector("[data-dre-next]").onclick = () => selectMonth(period.next.slice(0, 7));
   const compare = page.querySelector("[data-dre-compare]");
+  let visibleReports=report?[report]:[];
+  const groupEnabled=new Map(dreFilterGroups.map(([group])=>[group,true]));
+  const overrides=new Map();
+  const included={receipts:true,expenses:true};
+  const selected = row => overrides.has(row.key)?overrides.get(row.key):groupEnabled.get(row.group)!==false;
+  const available = () => statementRows(visibleReports).filter(row=>!row.heading);
+  const selection = () => available().filter(selected).map(row=>row.key);
+  let comparing=false, exporting=false;
+  function syncFilters(rebuild=false) {
+    if (!report) return;
+    const rows=available();
+    const chosen=selection();
+    const controls=page.querySelector("[data-dre-filters]");
+    if (rebuild) controls.innerHTML=filterControls(visibleReports,format);
+    for (const input of controls.querySelectorAll("[data-dre-key]")) {
+      input.checked=selected(rows.find(row=>row.key===input.dataset.dreKey));
+    }
+    for (const input of controls.querySelectorAll("[data-dre-group]")) {
+      const groupRows=rows.filter(row=>row.group===input.dataset.dreGroup);
+      const count=groupRows.filter(selected).length;
+      input.checked=count===groupRows.length&&count>0;
+      input.indeterminate=count>0&&count<groupRows.length;
+    }
+    for (const input of page.querySelectorAll("[data-dre-include]")) {
+      input.checked=included[input.dataset.dreInclude];
+    }
+    for (const ledger of page.querySelectorAll("[data-dre-ledger]")) ledger.hidden=!included[ledger.dataset.dreLedger];
+    page.querySelector("[data-dre-filter-count]").textContent=" · "+chosen.length+" de "+rows.length+" indicadores";
+    page.querySelector("[data-dre-statement]").innerHTML=statementTable(visibleReports,period.month,format,chosen);
+    download.disabled=exporting||comparing||(!chosen.length&&!included.receipts&&!included.expenses);
+  }
+  function disableDetailsIfFiltered(group) {
+    const key=group==="receitas"?"receipts":group==="despesas"?"expenses":null;
+    if (key && available().some(row=>row.group===group&&!selected(row))) included[key]=false;
+  }
+  if (report) {
+    const filters=page.querySelector(".dre-filter-panel");
+    filters.onchange=event=>{
+      const input=event.target;
+      if (input.dataset.dreGroup) {
+        const group=input.dataset.dreGroup;
+        groupEnabled.set(group,input.checked);
+        for (const row of available().filter(row=>row.group===group)) overrides.delete(row.key);
+        disableDetailsIfFiltered(group);
+      } else if (input.dataset.dreKey) {
+        const row=available().find(row=>row.key===input.dataset.dreKey);
+        if (row) { overrides.set(row.key,input.checked); disableDetailsIfFiltered(row.group); }
+      } else if (input.dataset.dreInclude) included[input.dataset.dreInclude]=input.checked;
+      syncFilters();
+    };
+    const selectAll=value=>{
+      for (const [group] of dreFilterGroups) groupEnabled.set(group,value);
+      overrides.clear();
+      included.receipts=value;included.expenses=value;
+      syncFilters();
+    };
+    filters.querySelector("[data-dre-select-all]").onclick=()=>selectAll(true);
+    filters.querySelector("[data-dre-select-none]").onclick=()=>selectAll(false);
+    syncFilters();
+  }
   if (compare && report && loadComparison) {
-    const target = page.querySelector("[data-dre-statement]");
     const status = page.querySelector("[data-dre-comparison-status]");
     compare.onclick = async () => {
       if (compare.getAttribute("aria-pressed")==="true") {
-        target.innerHTML=statementTable([report],period.month,format);
+        visibleReports=[report];
         compare.setAttribute("aria-pressed","false");
         compare.textContent="Comparar meses do ano";
         status.textContent="";
+        syncFilters(true);
         return;
       }
       compare.disabled=true;
+      comparing=true;syncFilters();
       status.textContent="Carregando meses até o mês selecionado…";
       try {
         const reports=await loadComparison(report);
         if (!page.isConnected) return;
-        target.innerHTML=statementTable(reports,period.month,format);
+        visibleReports=reports;
         compare.setAttribute("aria-pressed","true");
         compare.textContent="Mostrar somente o mês";
-        status.textContent="Comparação de janeiro até o mês selecionado. O mês de referência está destacado.";
+        status.textContent="Comparação de janeiro até o mês selecionado. O PDF inclui os meses exibidos e os detalhes selecionados do mês de referência.";
       } catch(error) {
         console.error(error);
         status.textContent="Não foi possível carregar a comparação. Os dados do mês selecionado foram preservados.";
-      } finally { compare.disabled=false; }
+      } finally { compare.disabled=false;comparing=false;if(page.isConnected)syncFilters(true); }
     };
   }
   const retry = page.querySelector("[data-dre-retry]");
   if (retry) retry.onclick = () => selectMonth(period.month);
   if (download) download.onclick = async () => {
-    download.disabled = true;
+    const options={reports:[...visibleReports],selectedKeys:selection(),includeReceipts:included.receipts,includeExpenses:included.expenses};
+    if (!options.selectedKeys.length&&!options.includeReceipts&&!options.includeExpenses) return;
+    exporting=true;syncFilters();
     download.textContent = "Gerando PDF…";
     try {
-      const [JsPDF, { buildDrePdf }] = await Promise.all([loadPdf(), import("./dre-pdf.js?v=complete2")]);
-      buildDrePdf(JsPDF, report, format, documentNumber).save(`Solar-Opara-DRE-${period.month}.pdf`);
+      const [JsPDF, { buildDrePdf }] = await Promise.all([loadPdf(), import("./dre-pdf.js?v=filters3")]);
+      buildDrePdf(JsPDF, report, format, documentNumber, new Date(),options).save(`Solar-Opara-DRE-${period.month}-selecionada.pdf`);
     } catch (error) {
       console.error(error);
       notify("Não foi possível gerar o PDF. Tente novamente.");
     } finally {
-      download.disabled = false;
-      download.textContent = "Exportar PDF";
+      exporting=false;if(page.isConnected)syncFilters();
+      download.textContent = "Exportar PDF da seleção";
     }
   };
 }

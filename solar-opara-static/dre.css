@@ -89,3 +89,19 @@
  .dre-statement th:first-child { min-width:145px; }
  .dre-statement .dre-row-detail th { padding-left:18px; }
 }
+
+/* Personalização do relatório — escopo exclusivo da DRE. */
+.dre-filter-panel { margin:16px 0; border:1px solid #d9e1dc; border-radius:10px; padding:14px; }
+.dre-filter-panel>summary { cursor:pointer; font-weight:750; }
+.dre-filter-panel>summary span { font-weight:400; font-size:.85rem; color:var(--panel-muted); }
+.dre-filter-toolbar { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0; }
+.dre-filter-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.dre-filter-group,.dre-filter-details { min-width:0; border:1px solid #d9e1dc; border-radius:8px; padding:10px 12px; margin:0; }
+.dre-filter-group legend,.dre-filter-details legend { padding:0 5px; font-weight:700; }
+.dre-filter-group label,.dre-filter-details label { display:flex; gap:8px; align-items:flex-start; margin:7px 0; font-size:.82rem; cursor:pointer; line-height:1.4; overflow-wrap:anywhere; }
+.dre-filter-panel input[type=checkbox] { appearance:auto; flex:0 0 16px; width:16px; height:16px; min-height:0; padding:0; margin:1px 0 0; accent-color:#315642; cursor:pointer; }
+.dre-filter-details { display:flex; flex-wrap:wrap; gap:8px 20px; margin-top:12px; }
+.dre-filter-panel>.muted { margin:12px 0 0; font-size:.82rem; }
+.dre-page [data-dre-ledger][hidden] { display:none!important; }
+@media(max-width:1000px) { .dre-filter-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:670px) { .dre-filter-grid { grid-template-columns:1fr; } .dre-filter-panel { padding:10px; } }
