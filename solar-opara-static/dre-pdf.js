@@ -1,12 +1,18 @@
-import { dreBasis, dreContextNote, statementRows } from "./dre.js?v=complete2";
+import { dreBasis, dreContextNote, statementRows, filterStatementRows } from "./dre.js?v=filters3";
 
 const issueDate = new Intl.DateTimeFormat("pt-BR", {
   timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short",
 });
 
-export function buildDrePdf(JsPDF, report, { money, dateBR }, documentNumber, issuedAt = new Date()) {
+export function buildDrePdf(JsPDF, report, { money, dateBR }, documentNumber, issuedAt = new Date(), options = {}) {
   const doc = new JsPDF({ unit: "mm", format: "a4", orientation: "portrait", compress: true });
   const { period, receipts, expenses, revenue, costs, result, margin } = report;
+  const reports=options.reports?.length?options.reports:[report];
+  const rows=filterStatementRows(statementRows(reports),options.selectedKeys);
+  const includeReceipts=options.includeReceipts!==false;
+  const includeExpenses=options.includeExpenses!==false;
+  const fullSingle=reports.length===1&&rows.length===statementRows(reports).length;
+  const comparative=reports.length>1;
   const left = 14;
   const right = 196;
   const width = right - left;
@@ -19,7 +25,7 @@ export function buildDrePdf(JsPDF, report, { money, dateBR }, documentNumber, is
   const border = [220, 227, 223];
   const tint = [240, 245, 241];
   const negative = [166, 59, 54];
-  const range = `${dateBR(period.start)} a ${dateBR(period.end)}`;
+  const range = `${dateBR(reports[0].period.start)} a ${dateBR(reports.at(-1).period.end)}`;
   const currency = cents => money(cents / 100).replace(/\u00a0/g, " ");
   const created = issueDate.format(issuedAt);
   const fonts = (size, style, color) => doc.setFont("helvetica", style).setFontSize(size).setTextColor(...color);
@@ -38,7 +44,7 @@ export function buildDrePdf(JsPDF, report, { money, dateBR }, documentNumber, is
     fonts(20, "bold", [255, 255, 255]);
     doc.text("Demonstração do Resultado", left, 23);
     fonts(9.5, "normal", [231, 240, 235]);
-    doc.text(`DRE mensal  |  ${period.label}`, left, 31);
+    doc.text(comparative ? "DRE comparativa | relatório selecionado" : `DRE mensal  |  ${period.label}`, left, 31);
     doc.text(range, right, 31, { align: "right" });
     y = top;
   }
@@ -118,6 +124,7 @@ export function buildDrePdf(JsPDF, report, { money, dateBR }, documentNumber, is
   }
 
   header();
+  if(fullSingle) {
   const cards = [
     ["Receitas confirmadas", currency(revenue), `${report.realizedReceiptCount ?? receipts.length} recebimento(s) realizado(s)`, forest],
     ["Despesas registradas", currency(costs), `${report.realizedExpenseCount ?? expenses.length} lançamento(s) realizado(s)`, ink],
@@ -138,18 +145,29 @@ export function buildDrePdf(JsPDF, report, { money, dateBR }, documentNumber, is
     doc.text(detail, x + 4, y + 22);
   });
   y += 32;
+  }
   fonts(8.5, "normal", muted);
-  const basis = doc.splitTextToSize(dreBasis + " Data-base: " + dateBR(report.cutoff || period.end) + ". " + dreContextNote + (report.indicators ? "" : " Indicadores complementares indisponíveis; traços não representam zero."), width);
+  const basis = doc.splitTextToSize(dreBasis + " Mês de referência dos lançamentos individuais: " + period.label + ". " + dreContextNote + (reports.every(r=>r.indicators) ? "" : " Indicadores complementares indisponíveis em uma ou mais colunas; traços não representam zero.") + " Relatório personalizado: somente os itens escolhidos são exibidos; os totais mantêm a base integral de cálculo.", width);
   doc.text(basis, left, y);
   y += basis.length * 4 + 4;
 
   const ledgerColumns = label => [{ label: "Data", width: 24 }, { label: "Lançamento", width: 87 }, { label, width: 38 }, { label: "Valor", width: 33, right: true }];
   const ledgerRows = (rows, field) => rows.map(row => [dateBR(row.date), [row.title, ...row.details].join("\n"), row[field], currency(row.cents)]);
-  table("Demonstrativo financeiro do mês", [{ label: "Descrição", width: 128 }, { label: "Valor / margem", width: 54, right: true }],
-    statementRows([report]).map(row => [row.kind === "detail" ? "    " + row.label : row.label,
-      typeof row.values[0] === "number" ? currency(row.values[0]) : row.values[0]]));
-  table("Recebimentos cadastrados no mês (inclusive futuros)", ledgerColumns("Forma"), ledgerRows(receipts, "method"));
-  table("Despesas cadastradas no mês (inclusive futuras)", ledgerColumns("Categoria"), ledgerRows(expenses, "categoryLabel"));
+  // Three months per block so all selected columns remain readable in A4.
+  for(let offset=0; rows.length && offset<reports.length; offset+=3) {
+    const chunk=reports.slice(offset,offset+3);
+    const labelWidth=chunk.length===1?128:92;
+    const numericWidth=(width-labelWidth)/chunk.length;
+    const columns=[{label:"Descrição",width:labelWidth},...chunk.map(r=>({label:r.period.month.slice(5)+"/"+r.period.month.slice(0,4),width:numericWidth,right:true}))];
+    if(y+24>bottom)newPage();
+    fonts(8,"normal",muted);
+    const dates=doc.splitTextToSize("Datas-base: "+chunk.map(r=>r.period.month+" — "+dateBR(r.cutoff||r.period.end)).join("  |  "),width);
+    doc.text(dates,left,y+3);y+=dates.length*4+3;
+    table(comparative?"Demonstrativo financeiro comparativo":"Demonstrativo financeiro do mês",columns,
+      rows.map(row=>[row.kind==="detail"?"    "+row.label:row.label,...row.values.slice(offset,offset+chunk.length).map(value=>typeof value==="number"?currency(value):value)]));
+  }
+  if(includeReceipts)table("Recebimentos cadastrados no mês (inclusive futuros)", ledgerColumns("Forma"), ledgerRows(receipts, "method"));
+  if(includeExpenses)table("Despesas cadastradas no mês (inclusive futuras)", ledgerColumns("Categoria"), ledgerRows(expenses, "categoryLabel"));
 
   const pages = doc.getNumberOfPages();
   for (let page = 1; page <= pages; page++) {
