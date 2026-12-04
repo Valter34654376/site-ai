@@ -1,7 +1,7 @@
 const statusLabels = {
   disconnected: "Desconectada", connecting: "Conectando", pairing: "Aguardando leitura",
   verifying: "Conferindo número", reconnecting: "Reconectando", connected: "Conectada", error: "Erro de conexão",
-  queued: "Na fila", sending: "Enviando", sent: "Enviado ao WhatsApp", delivered: "Entrega confirmada",
+  queued: "Na fila", sending: "Aguardando WhatsApp", sent: "Submetida sem confirmação", accepted: "Aceita pelo WhatsApp", delivered: "Entrega confirmada",
   failed: "Falhou", unknown: "Resultado incerto", cancelled: "Cancelado",
 };
 
@@ -10,7 +10,7 @@ const eventLabels = {
   reconnecting: "Tentativa de reconexão", connected: "Número vinculado", disconnected: "Sessão desconectada",
   connection_error: "Falha de conexão", unlink_on_phone: "Remoção no aparelho pendente",
   recipient_added: "Destinatário cadastrado", message_queued: "Mensagem entrou na fila",
-  message_sent: "Mensagem enviada ao WhatsApp", message_delivered: "Entrega confirmada",
+  message_sent: "Mensagem submetida", message_accepted: "WhatsApp aceitou a mensagem", message_delivered: "Entrega confirmada",
   message_unknown: "Envio sem confirmação", message_failed: "Envio recusado",
 };
 
@@ -20,8 +20,14 @@ const reasons = {
   armazenamento: "Erro de armazenamento", conexao: "Erro do provedor",
   tentativas_esgotadas: "Limite de tentativas atingido", sessao_indisponivel: "Vinculação necessária",
   desconectado: "Sessão desconectada", interrupcao: "Serviço reiniciado durante o envio",
-  resposta_indisponivel: "O WhatsApp não confirmou o envio", destino_nao_autorizado: "Destino bloqueado",
+  resposta_indisponivel: "Não foi possível confirmar o envio", sem_confirmacao_whatsapp: "O WhatsApp ainda não confirmou este envio",
+  recusa_whatsapp: "O WhatsApp recusou este envio", destino_nao_autorizado: "Destino bloqueado",
 };
+
+function describeReason(reason) {
+  const code = /^recusa_(\d{3,4})$/.exec(reason || "")?.[1];
+  return code ? `O WhatsApp recusou este envio (código ${code}).` : reasons[reason];
+}
 
 const date = new Intl.DateTimeFormat("pt-BR", {
   timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short",
@@ -132,7 +138,7 @@ export function bindWhatsApp(page, { sessionToken, esc, notify }) {
       : !eligible.length ? "Vincule a conexão por QR Code para liberar o envio."
       : !recipients.length ? "Cadastre o número autorizado como destinatário."
       : !eligible.some(item => item.status === "connected") ? "A fila enviará a mensagem quando a conexão voltar."
-      : "";
+      : "Confira o teste na conversa Mensagem para você, no celular.";
     hint.hidden = !data.testNumber || !hint.textContent;
     updateSelect(send.elements.connectionId, eligible, item => item.label);
     updateSelect(send.elements.recipientId, recipients, item => `${item.name} (+${item.phone})`);
@@ -142,12 +148,12 @@ export function bindWhatsApp(page, { sessionToken, esc, notify }) {
       : '<li class="muted">Nenhum destinatário cadastrado.</li>';
     find("[data-wa-history]").innerHTML = data.messages.length ? `<ul class="wa-entries">${data.messages.map(item => `<li>
       <div><strong>${esc(item.recipient)}</strong><span>${esc(item.connection)} · ${date.format(item.created_at)}</span>
-      ${reasons[item.detail] ? `<span>${esc(reasons[item.detail])}</span>` : ""}</div>
+      ${describeReason(item.detail) ? `<span>${esc(describeReason(item.detail))}</span>` : ""}</div>
       <span class="wa-badge" data-state="${esc(item.status)}">${esc(statusLabels[item.status] || item.status)}</span></li>`).join("")}</ul>` :
       '<p class="muted">Nenhum envio registrado.</p>';
     find("[data-wa-events]").innerHTML = data.events.length ? `<ul class="wa-entries">${data.events.map(item => `<li>
       <div><strong>${esc(eventLabels[item.kind] || item.kind)}</strong><span>${item.connection ? esc(item.connection) + " · " : ""}${date.format(item.created_at)}</span></div>
-      ${reasons[item.detail] ? `<span>${esc(reasons[item.detail])}</span>` : ""}</li>`).join("")}</ul>` :
+      ${describeReason(item.detail) ? `<span>${esc(describeReason(item.detail))}</span>` : ""}</li>`).join("")}</ul>` :
       '<p class="muted">Nenhuma atividade registrada.</p>';
   }
 

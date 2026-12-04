@@ -1,4 +1,4 @@
-import makeWASocket, { Browsers, BufferJSON, DisconnectReason, initAuthCreds, jidDecode, proto } from "baileys";
+import makeWASocket, { Browsers, BufferJSON, DisconnectReason, generateMessageIDV2, initAuthCreds, jidDecode, proto } from "baileys";
 import pino from "pino";
 import QRCode from "qrcode";
 import { ApiError } from "./store.js";
@@ -10,6 +10,8 @@ const terminal = new Set([
 ]);
 const encode = value => JSON.stringify(value, BufferJSON.replacer);
 const decode = value => JSON.parse(value, BufferJSON.reviver);
+const receiptStatus = proto.WebMessageInfo.Status;
+const rejectDetail = code => /^\d{3,4}$/.test(String(code)) ? `recusa_${code}` : "recusa_whatsapp";
 
 function accountAddress(address) {
   const jid = jidDecode(address);
@@ -22,7 +24,8 @@ function accountAddress(address) {
 export async function verifiedSelfDestination(socket, number) {
   const requested = `${number}@s.whatsapp.net`;
   const own = [socket.user?.id, socket.user?.phoneNumber, socket.user?.lid].map(accountAddress).filter(Boolean);
-  if (own.includes(requested)) return requested;
+  const ownLid = own.find(jid => jid.endsWith("@lid"));
+  if (own.includes(requested)) return ownLid || requested;
   if (!own.length) throw new Error("Identidade da conta indisponível.");
 
   // Compare aliases resolved by WhatsApp itself. Never remove a Brazilian ninth digit by guesswork.
@@ -31,13 +34,18 @@ export async function verifiedSelfDestination(socket, number) {
   const addresses = new Set(results.filter(row => row.exists === true).map(row => accountAddress(row.jid)).filter(Boolean));
   if (addresses.size > 1) return null;
   const registered = [...addresses][0];
-  if (registered && own.includes(registered)) return registered;
+  if (registered && own.includes(registered)) return ownLid || registered;
 
-  const ownLid = own.find(jid => jid.endsWith("@lid"));
   const candidate = registered || requested;
   if (!ownLid || !candidate.endsWith("@s.whatsapp.net")) return null;
   const mapped = await socket.signalRepository.lidMapping.getLIDForPN(candidate);
-  return accountAddress(mapped) === ownLid ? candidate : null;
+  return accountAddress(mapped) === ownLid ? ownLid : null;
+}
+
+export function messageAcknowledgment(node, expectedId) {
+  const attrs = node?.attrs;
+  if (node?.tag !== "ack" || attrs?.class !== "message" || attrs?.id !== expectedId) return null;
+  return attrs.error ? { status: "failed", detail: rejectDetail(attrs.error) } : { status: "accepted", detail: null };
 }
 
 function timeout(promise, ms) {
@@ -90,6 +98,8 @@ export class Connections {
   }
 
   restore() {
+    const previous = this.store.lastMessageStatus();
+    if (previous) console.info(`WhatsApp: estado do último teste ${previous}.`);
     for (const connection of this.store.connections()) {
       if (!connection.enabled) continue;
       const saved = this.store.secret(connection.id, "credentials");
@@ -143,6 +153,7 @@ export class Connections {
         defaultQueryTimeoutMs: 15_000,
         qrTimeout: 25_000,
         markOnlineOnConnect: false,
+        emitOwnEvents: false,
         syncFullHistory: false,
         shouldSyncHistoryMessage: () => false,
         getMessage: async () => undefined,
@@ -166,7 +177,13 @@ export class Connections {
       socket.ev.on("messages.update", updates => {
         if (!active()) return;
         for (const { key, update } of updates) {
-          if (key.fromMe && key.id && update.status >= 3) this.store.delivery(id, key.id, "delivered");
+          if (!key.id) continue;
+          const status = update.status === receiptStatus.ERROR && key.fromMe ? "failed"
+            : update.status >= receiptStatus.DELIVERY_ACK ? "delivered"
+            : update.status === receiptStatus.SERVER_ACK && key.fromMe ? "accepted" : null;
+          if (!status) continue;
+          const detail = status === "failed" ? rejectDetail(update.messageStubParameters?.[0]) : null;
+          if (this.store.delivery(id, key.id, status, detail)) console.info(`WhatsApp: confirmação ${status}${detail ? ` (${detail})` : ""}.`);
         }
       });
       if (!auth.state.creds.me?.id && !runtime.deadlineTimer) {
@@ -300,15 +317,16 @@ export class Connections {
         return;
       }
       const text = this.store.unseal(item.content, item.id);
-      let message;
-      try {
-        message = await timeout(runtime.socket.sendMessage(runtime.destination, { text }), 20_000);
-      } catch {
-        this.store.finish(item, "unknown", "resposta_indisponivel");
-        return;
-      }
-      if (!message?.key?.id) this.store.finish(item, "unknown", "resposta_indisponivel");
-      else this.store.finish(item, "sent", null, message.key.id);
+      const socket = runtime.socket;
+      const providerId = generateMessageIDV2(socket.user?.id);
+      this.store.registerProviderId(item.id, providerId);
+      const reply = socket.waitForMessage(providerId, 65_000).catch(() => null);
+      const submitted = await timeout(socket.sendMessage(runtime.destination, { text }, { messageId: providerId }), 55_000)
+        .then(message => message?.key?.id === providerId, () => false);
+      const confirmation = messageAcknowledgment(await reply, providerId);
+      const status = confirmation?.status ?? "unknown";
+      const detail = confirmation ? confirmation.detail : submitted ? "sem_confirmacao_whatsapp" : "resposta_indisponivel";
+      if (this.store.finish(item, status, detail)) console.info(`WhatsApp: envio ${status}${detail ? ` (${detail})` : ""}.`);
     } finally {
       this.sending = false;
     }

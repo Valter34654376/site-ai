@@ -220,17 +220,28 @@ export class Store {
     });
   }
 
-  finish(item, status, detail = null, providerId = null) {
-    this.db.prepare("UPDATE messages SET status = ?, detail = ?, provider_id = ?, content = NULL, updated_at = ? WHERE id = ? AND status = 'sending'")
-      .run(status, detail, providerId, Date.now(), item.id);
-    this.event(item.connection_id, "service", "message_" + status, detail || item.id);
+  registerProviderId(id, providerId) {
+    this.db.prepare("UPDATE messages SET provider_id = ? WHERE id = ? AND status = 'sending'").run(providerId, id);
   }
 
-  delivery(connectionId, providerId, status) {
-    const result = this.db.prepare(`UPDATE messages SET status = ?, updated_at = ?
-      WHERE connection_id = ? AND provider_id = ? AND status IN ('sent', 'delivered') AND status != ?`)
-      .run(status, Date.now(), connectionId, providerId, status);
-    if (result.changes) this.event(connectionId, "service", "message_" + status);
+  finish(item, status, detail = null) {
+    const result = this.db.prepare("UPDATE messages SET status = ?, detail = ?, content = NULL, updated_at = ? WHERE id = ? AND status = 'sending'")
+      .run(status, detail, Date.now(), item.id);
+    if (result.changes) this.event(item.connection_id, "service", "message_" + status, detail || item.id);
+    return Boolean(result.changes);
+  }
+
+  delivery(connectionId, providerId, status, detail = null) {
+    const result = this.db.prepare(`UPDATE messages SET status = ?, detail = ?, content = NULL, updated_at = ?
+      WHERE connection_id = ? AND provider_id = ? AND
+        (status IN ('sending', 'sent', 'unknown') OR (status = 'accepted' AND ? != 'accepted'))`)
+      .run(status, detail, Date.now(), connectionId, providerId, status);
+    if (result.changes) this.event(connectionId, "service", "message_" + status, detail);
+    return Boolean(result.changes);
+  }
+
+  lastMessageStatus() {
+    return this.db.prepare("SELECT status FROM messages ORDER BY created_at DESC LIMIT 1").get()?.status;
   }
 
   summary() {

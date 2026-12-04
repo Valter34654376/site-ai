@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { verifiedSelfDestination } from "./connections.js";
+import { messageAcknowledgment, verifiedSelfDestination } from "./connections.js";
 
 const approved = "5500991234567";
 const requested = approved + "@s.whatsapp.net";
@@ -10,6 +10,8 @@ const lid = "99887766554433@lid";
 test("uses the exact authorized number from an authenticated device address", async () => {
   const socket = { user: { id: approved + ":7@c.us" } };
   assert.equal(await verifiedSelfDestination(socket, approved), requested);
+  socket.user.lid = lid;
+  assert.equal(await verifiedSelfDestination(socket, approved), lid);
 });
 
 test("uses the legacy phone address only when WhatsApp resolves it for the authorized number", async () => {
@@ -34,9 +36,18 @@ test("matches a device LID against the provider mapping of the authorized phone"
       return lid;
     } } },
   };
-  assert.equal(await verifiedSelfDestination(socket, approved), canonical);
+  assert.equal(await verifiedSelfDestination(socket, approved), lid);
   socket.signalRepository.lidMapping.getLIDForPN = async () => "99887766554434@lid";
   assert.equal(await verifiedSelfDestination(socket, approved), null);
+});
+
+test("recognizes only a WhatsApp acknowledgment for the outstanding message", () => {
+  const attrs = { id: "test-send", class: "message" };
+  assert.equal(messageAcknowledgment({ tag: "iq", attrs }, "test-send"), null);
+  assert.equal(messageAcknowledgment({ tag: "ack", attrs }, "another-send"), null);
+  assert.deepEqual(messageAcknowledgment({ tag: "ack", attrs }, "test-send"), { status: "accepted", detail: null });
+  assert.deepEqual(messageAcknowledgment({ tag: "ack", attrs: { ...attrs, error: "479" } }, "test-send"),
+    { status: "failed", detail: "recusa_479" });
 });
 
 test("rejects ambiguous provider responses and treats unavailable lookups as transient", async () => {

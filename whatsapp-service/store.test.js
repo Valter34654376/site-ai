@@ -54,11 +54,18 @@ test("locks pilot sends, deduplicates, spaces claims, and never retries a send i
     const next = store.queue({ ...values, requestKey: randomUUID(), text: "segundo teste" });
     const claim = store.claim([connectionId]);
     assert.ok([first.id, next.id].includes(claim.id));
+    store.registerProviderId(claim.id, "test-provider-id");
     assert.equal(store.claim([connectionId]), null);
     store.db.close();
     store = new Store(path, key);
     const restarted = store.summary().messages.find(item => item.id === claim.id);
     assert.equal(restarted.status, "unknown");
+    assert.equal(store.delivery(connectionId, "unrelated-id", "delivered"), false);
+    assert.equal(store.delivery(connectionId, "test-provider-id", "accepted"), true);
+    assert.equal(store.delivery(connectionId, "test-provider-id", "delivered"), true);
+    assert.equal(store.delivery(connectionId, "test-provider-id", "accepted"), false);
+    assert.equal(store.finish(claim, "unknown"), false);
+    assert.equal(store.summary().messages.find(item => item.id === claim.id).status, "delivered");
     assert.equal(store.claim([connectionId]), null);
     store.disconnect(connectionId, "admin");
     assert.equal(store.summary().messages.filter(item => item.status === "cancelled").length, 1);
