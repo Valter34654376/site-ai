@@ -1,0 +1,35 @@
+.wa-page { max-width: 1360px; margin-inline: auto; }
+.wa-page .top p { margin-bottom: 0; }
+.wa-status { background: #edf3ef; border: 1px solid #d8e5dc; color: #264c3b; border-radius: 13px; padding: 13px 16px; margin-block: 10px 16px; font-size: .9rem; }
+.wa-layout { display: grid; grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.wa-page .card { min-width: 0; margin-block: 0 14px; }
+.wa-page h2 { font-size: 1.1rem; margin: 0 0 14px; }
+.wa-page form { display: grid; gap: 10px; }
+.wa-page form label { min-width: 0; margin: 0; }
+.wa-page form .btn { justify-self: start; }
+.wa-page form input, .wa-page form select, .wa-page form textarea { margin-top: 4px; width: 100%; }
+.wa-page .wa-create { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.wa-page [data-wa-empty] { margin: 16px 0 0; }
+.wa-connection-list, .wa-recipient-list, .wa-entries { margin: 0; padding: 0; list-style: none; }
+.wa-connection { margin-top: 14px; border: 1px solid var(--panel-border); border-radius: 14px; padding: 14px; }
+.wa-connection-head, .wa-actions, .wa-entries li, .wa-recipient-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 12px; align-items: center; }
+.wa-connection-head div, .wa-entries li div { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.wa-connection-head div > span, .wa-entries li div > span, .wa-recipient-list span { color: var(--panel-muted); font-size: .8rem; }
+.wa-actions { justify-content: flex-start; margin-top: 12px; }
+.wa-qr { display: grid; justify-items: center; gap: 10px; text-align: center; margin: 14px 0 0; }
+.wa-qr img { display: block; max-width: 100%; height: auto; border-radius: 10px; }
+.wa-qr figcaption { max-width: 38ch; color: var(--panel-muted); font-size: .83rem; }
+.wa-badge { display: inline-block; width: max-content; border-radius: 999px; background: #eceff2; color: #394151; padding: 5px 9px; font-size: .75rem; font-weight: 650; }
+.wa-badge:is([data-state="connected"], [data-state="delivered"], [data-state="sent"]) { background: #e5f4ec; color: #22533e; }
+.wa-badge:is([data-state="reconnecting"], [data-state="pairing"], [data-state="unknown"], [data-state="queued"]) { background: #fbefd7; color: #664416; }
+.wa-badge:is([data-state="failed"], [data-state="error"]) { background: #fae8e7; color: #822d29; }
+.wa-entries li, .wa-recipient-list li { border-top: 1px solid var(--panel-border); padding: 10px 0; }
+.wa-recipient-list { margin-top: 12px; }
+.wa-page button:disabled { opacity: .5; cursor: default; }
+.wa-history p { margin: 0; }
+@media (max-width: 930px) {
+  .wa-layout { grid-template-columns: 1fr; gap: 0; }
+}
+@media (max-width: 520px) {
+  .wa-page .wa-create { grid-template-columns: 1fr; }
+}

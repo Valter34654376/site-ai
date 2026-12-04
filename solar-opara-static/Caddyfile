@@ -18,6 +18,10 @@
 	}
 
 	respond /health 200
+	log_skip /api/whatsapp/*
+	handle /api/whatsapp/* {
+		reverse_proxy solar-opara-whatsapp.railway.internal:8080
+	}
 
 	header {
 		X-XSS-Protection "1; mode=block"
@@ -28,11 +32,12 @@
 	}
 
 	root * .
-	@panel path / /index.html /dre /retorno-google
+	@panel path / /index.html /dre /whatsapp /retorno-google
 	header @panel Cache-Control "no-store"
 	redir /dre/ /dre 308
+	redir /whatsapp/ /whatsapp 308
 	header /retorno-google >Referrer-Policy "no-referrer"
-	@panelRoute path /dre /retorno-google
+	@panelRoute path /dre /whatsapp /retorno-google
 	rewrite @panelRoute /index.html
 	try_files {path} {path}.html {path}/index.html
 

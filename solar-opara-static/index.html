@@ -71,6 +71,7 @@ table input,table select{min-width:180px}
 <link rel="stylesheet" href="/expenses.css?v=4">
 <link rel="stylesheet" href="/panel-appearance.css?v=4">
 <link rel="stylesheet" href="/dre.css?v=layout4">
+<link rel="stylesheet" href="/whatsapp.css">
 </head>
 <body><div id="app"></div>
 <script type="module">
@@ -80,6 +81,7 @@ import { loadDashboard, renderDashboard, bindDashboard, readRows } from "./dashb
 import { bindPaymentSetup, openOnlinePayment, paymentRequest, renderPaymentSetup } from "./payments-online.js";
 import { bindExpenses, renderExpenses, renderExpenseDialog } from "./expenses.js?v=6";
 import { bindDre, currentDreMonth, drePeriod, loadDre, loadDreComparison, renderDre } from "./dre.js?v=layout4";
+import { bindWhatsApp, renderWhatsApp } from "./whatsapp.js";
 import { openEditParcelModal } from "./parcel-edit.js?v=4";
 import {
  createReceivableWithAudit,
@@ -101,10 +103,13 @@ const googleReturn=location.pathname===googleReturnPath
  :null;
 const dreAfterLoginKey="solar_dre_after_login";
 const drePath="/dre";
+const whatsappPath="/whatsapp";
+const whatsappAfterLoginKey="solar_whatsapp_after_login";
 const dreRequested=location.pathname===drePath||new URLSearchParams(location.search).get("pagina")==="dre"
  ||(googleReturn&&sessionStorage.getItem(dreAfterLoginKey)==="1");
+const whatsappRequested=location.pathname===whatsappPath||(googleReturn&&sessionStorage.getItem(whatsappAfterLoginKey)==="1");
 if(googleReturn){
- history.replaceState(null,"",dreRequested?drePath:"/");
+ history.replaceState(null,"",dreRequested?drePath:whatsappRequested?whatsappPath:"/");
 }
 const publicClient=createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
 const googleClient=createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{
@@ -141,7 +146,7 @@ async function nfGateway(path,opt={}){
  }
  throw lastError||new Error("Falha na integração fiscal");
 }
-let me=null, profile=null, route=dreRequested?"dre":"dashboard";
+let me=null, profile=null, route=dreRequested?"dre":whatsappRequested?"whatsapp":"dashboard";
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const paymentsApi=(action,body)=>paymentRequest(action,body,sessionToken);
@@ -168,12 +173,12 @@ const navSections = [
   ["solicitacoes", "Solicitações", "mail"], ["contratos", "Contratos", "document"]],
  [["receber", "Cobranças", "incoming"], ["recebimentos", "Pagamentos", "check"],
   ["recebimentosOnline", "Recebimentos online", "card"], ["despesas", "Despesas", "outgoing"], ["dre", "DRE mensal", "overview"], ["nfse", "Notas fiscais", "document"]],
- [["usuarios", "Equipe", "person"], ["auditoria", "Histórico", "history"]],
+ [["whatsapp", "WhatsApp", "mail"], ["usuarios", "Equipe", "person"], ["auditoria", "Histórico", "history"]],
 ];
 function panelIcon(name) {return `<span class="panel-icon panel-icon--${name}" aria-hidden="true"></span>`}
 function nav() {
  const admin=profile?.role==="admin";
- const adminRoutes=["usuarios","auditoria","recebimentosOnline"];
+ const adminRoutes=["usuarios","auditoria","recebimentosOnline","whatsapp"];
  return navSections.map(section=>section.filter(([key])=>admin||!adminRoutes.includes(key)))
   .filter(section=>section.length)
   .map(section=>`<div class="panel-nav-group">${section.map(([key,label,icon])=>
@@ -266,6 +271,7 @@ async function finishGoogleLogin(){
    }
    if(!session){
      sessionStorage.removeItem(dreAfterLoginKey);
+     sessionStorage.removeItem(whatsappAfterLoginKey);
      return "Não foi possível concluir o acesso com Google. Tente novamente.";
    }
  }else{
@@ -304,7 +310,9 @@ async function finishGoogleLogin(){
  me=data.user;
  profile=data.user;
  if(sessionStorage.getItem(dreAfterLoginKey)==="1")route="dre";
+ if(sessionStorage.getItem(whatsappAfterLoginKey)==="1")route="whatsapp";
  sessionStorage.removeItem(dreAfterLoginKey);
+ sessionStorage.removeItem(whatsappAfterLoginKey);
  history.replaceState({},document.title,location.pathname);
  return true;
 }
@@ -318,12 +326,14 @@ async function loginView(){
    const b=$("#googleLoginBtn"); b.disabled=true; b.textContent="Abrindo Google...";
    if(route==="dre")sessionStorage.setItem(dreAfterLoginKey,"1");
    else sessionStorage.removeItem(dreAfterLoginKey);
+   if(route==="whatsapp")sessionStorage.setItem(whatsappAfterLoginKey,"1");
+   else sessionStorage.removeItem(whatsappAfterLoginKey);
    const redirectTo=location.origin===railwayPanelOrigin?googleRelayUrl:location.origin;
    const {error}=await googleClient.auth.signInWithOAuth({
      provider:"google",
      options:{redirectTo,queryParams:{prompt:"select_account"}}
    });
-   if(error){sessionStorage.removeItem(dreAfterLoginKey);b.disabled=false;b.textContent="Continuar com Google";toast("Não foi possível abrir o login Google");}
+   if(error){sessionStorage.removeItem(dreAfterLoginKey);sessionStorage.removeItem(whatsappAfterLoginKey);b.disabled=false;b.textContent="Continuar com Google";toast("Não foi possível abrir o login Google");}
  };
 }
 async function load(){
@@ -356,6 +366,8 @@ async function render(){
    overview=await loadDashboard(sb);
    format={esc,money,dateBR,pix:PIX,canWrite:["admin","operator"].includes(profile?.role)};
    body=renderDashboard(overview,format);
+  }else if(page==="whatsapp"){
+   body=renderWhatsApp(profile?.role==="admin");
   }else if(page==="dre"){
    const latestMonth=currentDreMonth();
    const period=drePeriod(selectedDreMonth||latestMonth);
@@ -374,9 +386,12 @@ async function render(){
    if(url.pathname===drePath)url.pathname="/";
    if(url.searchParams.get("pagina")==="dre")url.searchParams.delete("pagina");
   }
+  if(page==="whatsapp")url.pathname=whatsappPath;
+  else if(url.pathname===whatsappPath)url.pathname="/";
   if(url.href!==location.href)history.replaceState({},document.title,url);
   bindNav();
   bindPage();
+  if(page==="whatsapp"&&profile?.role==="admin")bindWhatsApp($(".wa-page"),{sessionToken,esc,notify:toast});
   if(overview)bindDashboard($(".ops-dashboard"),overview,format,{refresh:render,confirmPayment:openPix,notify:toast});
   if(dre){
    const root=$(".dre-page");
