@@ -35,7 +35,79 @@ function breakdown(rows, property) {
   return [...grouped.values()].sort((a, b) => b.cents - a.cents || a.label.localeCompare(b.label, "pt-BR"));
 }
 
-export async function loadDre(client, period) {
+// Reuse the dashboard's existing read-only tables, fields and authenticated client.
+// Current contract/parcel status is used; the system does not provide historical status snapshots.
+const cents = amount => {
+  const n = Math.round(Number(amount) * 100);
+  if (amount == null || !Number.isSafeInteger(n)) throw new Error("Valor financeiro inválido.");
+  return n;
+};
+const sum = (rows, value) => rows.reduce((total,row) => total + value(row),0);
+export async function loadDreContext(client) {
+  const [contracts, receivables, payments, expenses] = await Promise.all([
+    readRows(client,"so_contracts","id,status,event_date"),
+    readRows(client,"so_receivables","id,contract_id,status,due_date,amount"),
+    readRows(client,"so_payments","id,receivable_id,amount,paid_at",query=>query.eq("reversed",false)),
+    readRows(client,"so_expenses","id,expense_date,amount")
+  ]);
+  return {contracts,receivables,payments,expenses};
+}
+
+export function summarizeDreContext(context, period, today = localDay.format(new Date())) {
+  if (!context) return null;
+  const cutoff = period.end < today ? period.end : today;
+  const current = today.slice(0,7) === period.month;
+  const contracts = new Map(context.contracts.map(row=>[row.id,row]));
+  const paid = new Map();
+  let cumulativeReceipts=0;
+  for (const row of context.payments) {
+    const date=localDay.format(new Date(row.paid_at));
+    if (date>cutoff) continue;
+    const amount=cents(row.amount);
+    cumulativeReceipts+=amount;
+    paid.set(row.receivable_id,(paid.get(row.receivable_id)||0)+amount);
+  }
+  let due=0, settled=0, outstanding=0, overdue=0, upcoming=0, overdueAll=0, undated=0;
+  let dueCount=0, outstandingCount=0, overdueCount=0, portfolioOpen=0, portfolioUpcoming=0;
+  for (const row of context.receivables) {
+    const contract=contracts.get(row.contract_id);
+    if (row.status==="cancelled" || contract?.status==="cancelled") continue;
+    const amount=cents(row.amount);
+    if (amount<=0) continue;
+    const collected=Math.min(amount,Math.max(0,paid.get(row.id)||0));
+    const balance=amount-collected;
+    const date=row.due_date;
+    // Vencimento hoje não é atraso, seguindo a regra do dashboard.
+    if (date && date<cutoff) overdueAll+=balance;
+    if (current) {
+      portfolioOpen+=balance;
+      if (!date) undated+=balance;
+      else if (date>=cutoff) portfolioUpcoming+=balance;
+    }
+    if (!date || !inPeriod(date,period)) continue;
+    due+=amount; settled+=collected; outstanding+=balance; dueCount++;
+    if (balance>0) {
+      outstandingCount++;
+      if (date<cutoff) { overdue+=balance; overdueCount++; }
+      else upcoming+=balance;
+    }
+  }
+  const cumulativeCosts=sum(context.expenses.filter(row=>row.expense_date<=cutoff),row=>cents(row.amount));
+  const futureCosts=sum(context.expenses.filter(row=>row.expense_date>cutoff&&inPeriod(row.expense_date,period)),row=>cents(row.amount));
+  const activeEvents=context.contracts.filter(row=>["active","completed"].includes(row.status)&&row.event_date&&inPeriod(row.event_date,period)).length;
+  const currentMonthReceipts=sum(context.payments.filter(row=>{
+    const date=localDay.format(new Date(row.paid_at)); return date<=cutoff&&inPeriod(date,period);
+  }),row=>cents(row.amount));
+  return {cutoff,due,settled,outstanding,overdue,upcoming,overdueAll,undated:current?undated:null,
+    dueCount,outstandingCount,overdueCount,activeEvents,cumulativeReceipts,cumulativeCosts,
+    portfolioOpen:current?portfolioOpen:null,portfolioUpcoming:current?portfolioUpcoming:null,
+    cumulativeBalance:cumulativeReceipts-cumulativeCosts,futureCosts:current?futureCosts:null,
+    delinquency:due>0?percent.format(overdue/due):"—",
+    projectedReceipts:current?currentMonthReceipts+upcoming:null,
+    projectedBalance:current?cumulativeReceipts-cumulativeCosts+upcoming-futureCosts:null};
+}
+
+export async function loadDre(client, period, contextPromise = loadDreContext(client).catch(error=>{console.warn('Indicadores complementares indisponíveis',error);return null;})) {
   const [payments, expenseRecords] = await Promise.all([
     // Read a UTC range covering both local boundaries, then use the local payment day.
     readRows(client, "so_payments", "id,receivable_id,paid_at,amount,method,reference,notes,so_receivables(description,so_contracts(event_name,so_clients(name))),so_online_transactions(payment_id)", query =>
@@ -70,14 +142,21 @@ export async function loadDre(client, period) {
     cents: Math.round(Number(row.amount) * 100),
   })).filter(row => inPeriod(row.date, period)).sort((a, b) => a.date.localeCompare(b.date));
 
-  const revenue = receipts.reduce((sum, row) => sum + row.cents, 0);
-  const costs = expenses.reduce((sum, row) => sum + row.cents, 0);
+  const today=localDay.format(new Date());
+  const cutoff=period.end<today?period.end:today;
+  const realizedReceipts=receipts.filter(row=>row.date<=cutoff);
+  const realizedExpenses=expenses.filter(row=>row.date<=cutoff);
+  const revenue=sum(realizedReceipts,row=>row.cents);
+  const costs=sum(realizedExpenses,row=>row.cents);
+  let indicators=null;
+  try { indicators=summarizeDreContext(await contextPromise,period,today); }
+  catch(error) { console.warn("Indicadores complementares indisponíveis",error); }
   const result = revenue - costs;
   return {
-    period, receipts, expenses, revenue, costs, result,
+    period, receipts, expenses, realizedReceiptCount:realizedReceipts.length, realizedExpenseCount:realizedExpenses.length, revenue, costs, result, indicators, cutoff,
     margin: revenue > 0 ? percent.format(result / revenue) : "—",
-    receiptGroups: breakdown(receipts, "method"),
-    expenseGroups: breakdown(expenses, "categoryLabel"),
+    receiptGroups: breakdown(realizedReceipts, "method"),
+    expenseGroups: breakdown(realizedExpenses, "categoryLabel"),
   };
 }
 
@@ -88,13 +167,41 @@ export function statementRows(reports) {
     label, kind, values: reports.map(report => report[key].find(group => group.label === label)?.cents ?? 0)
   }));
   const total = (label, key, kind, id) => ({label, kind, id, values:reports.map(report => report[key])});
+  const extra = (label,key,kind="detail",type="money") => ({label,kind,values:reports.map(report=>{
+    const value=report.indicators?.[key];
+    return value==null?"—":type==="count"?String(value):value;
+  })});
+  const section = label => ({label,kind:"total",values:reports.map(()=>"")});
   return [
     total("(+) Receitas confirmadas","revenue","total","dreRevenue"),
     ...groups("receiptGroups","detail"),
     total("(-) Despesas registradas","costs","total","dreCosts"),
     ...groups("expenseGroups","detail"),
     total("(=) Resultado do mês","result","result","dreResult"),
-    total("Margem sobre receitas","margin","margin")
+    total("Margem de caixa","margin","margin"),
+    section("CONTAS A RECEBER — vencimentos do mês"),
+    extra("Total de parcelas com vencimento no mês","due","total"),
+    extra("Valor dessas parcelas já pago até a data-base","settled"),
+    extra("Saldo a receber dessas parcelas","outstanding","total"),
+    extra("Saldo vencido das parcelas do mês","overdue"),
+    extra("Saldo a vencer no mês (inclui hoje)","upcoming"),
+    extra("Parcelas com vencimento no mês","dueCount","detail","count"),
+    extra("Parcelas do mês com saldo","outstandingCount","detail","count"),
+    extra("Parcelas vencidas do mês","overdueCount","detail","count"),
+    extra("Inadimplência sobre parcelas do mês","delinquency","margin","text"),
+    section("INDICADORES COMPLEMENTARES"),
+    extra("Eventos contratados (ativos ou concluídos)","activeEvents","detail","count"),
+    extra("Saldo vencido acumulado (todos os meses)","overdueAll"),
+    extra("Carteira total a receber (mês atual)","portfolioOpen","total"),
+    extra("Carteira a vencer (todos os meses, mês atual)","portfolioUpcoming"),
+    extra("Saldo sem vencimento (mês atual)","undated"),
+    extra("Recebimentos acumulados registrados","cumulativeReceipts"),
+    extra("Despesas acumuladas registradas","cumulativeCosts"),
+    extra("Saldo acumulado registrado","cumulativeBalance","total"),
+    section("PROJEÇÃO DO MÊS ATUAL — não realizada"),
+    extra("Recebido + parcelas a vencer no mês","projectedReceipts"),
+    extra("Despesas futuras já cadastradas","futureCosts"),
+    extra("Saldo acumulado projetado, sem recuperar atrasados","projectedBalance","total")
   ];
 }
 
@@ -107,9 +214,10 @@ export function comparisonMonths(month) {
 export async function loadDreComparison(client, selectedReport) {
   const months = comparisonMonths(selectedReport.period.month);
   const reports = [];
+  const contextPromise=loadDreContext(client).catch(error=>{console.warn("Indicadores complementares indisponíveis",error);return null;});
   for (let offset=0; offset<months.length; offset+=3) {
     const batch = await Promise.all(months.slice(offset,offset+3).map(month =>
-      month === selectedReport.period.month ? selectedReport : loadDre(client,drePeriod(month))));
+      month === selectedReport.period.month ? selectedReport : loadDre(client,drePeriod(month),contextPromise)));
     reports.push(...batch);
   }
   return reports;
@@ -137,7 +245,8 @@ function ledger(rows, { title, category, field, format, action, headerAction = "
   </section>`;
 }
 
-export const dreBasis = "Regime de caixa. Recebimentos confirmados pela data do pagamento e despesas pela data registrada.";
+export const dreBasis = "Regime de caixa até a data-base: recebimentos confirmados pela data do pagamento e despesas pela data registrada. Recebíveis e projeções não compõem o resultado realizado.";
+export const dreContextNote = "Recebíveis por vencimento, descontados os pagamentos não estornados até a data-base. Contratos e parcelas cancelados são excluídos dos recebíveis. Histórico reconstituído com os cadastros atuais; sem fotografia histórica dos status. Projeção do mês atual considera parcelas a vencer e despesas futuras cadastradas, não garante recebimento. Saldo registrado não equivale ao saldo bancário.";
 
 export function renderDre(period, report, { format, canWrite, latestMonth, expenseDialog }) {
   const { esc, money, dateBR } = format;
@@ -146,18 +255,20 @@ export function renderDre(period, report, { format, canWrite, latestMonth, expen
   const expenseAction = canWrite ? row => `<button type="button" class="btn small gray" data-edit-expense="${esc(row.id)}">Editar despesa</button>` : null;
   const records = report ? `
     <section class="card dre-statement-card" aria-labelledby="dreStatementTitle">
-      <header class="dre-statement-header"><div><h2 id="dreStatementTitle">Demonstrativo financeiro</h2><p class="muted">Receitas, despesas, resultado e margem em uma tabela.</p></div>
+      <header class="dre-statement-header"><div><h2 id="dreStatementTitle">Demonstrativo financeiro</h2><p class="muted">Resultado de caixa, contas a receber e indicadores do painel, sem duplicar receitas.</p></div>
         <button type="button" class="btn gray" data-dre-compare aria-pressed="false">Comparar meses do ano</button>
       </header>
       <p class="muted" data-dre-comparison-status role="status"></p>
+      ${report.indicators?"":'<p role="alert" class="muted">Indicadores complementares indisponíveis nesta consulta. Os valores de caixa continuam disponíveis; traços não significam zero.</p>'}
+      <p class="muted">Data-base: ${dateBR(report.cutoff||period.end)}.</p>
       <div data-dre-statement>${statementTable([report],period.month,format)}</div>
-      <p class="muted dre-statement-note">Valores em reais. A comparação é somente visual; edição e PDF permanecem no mês de referência.</p>
+      <p class="muted dre-statement-note">Valores em reais, exceto contagens e percentuais. A comparação é somente visual; edição e PDF permanecem no mês de referência. ${dreContextNote}</p>
     </section>
     <details class="dre-details"><summary>Recebimentos do mês (${report.receipts.length})</summary>
-      ${ledger(report.receipts, { title: "Recebimentos do mês", category: "Forma", field: "method", format, action: receiptAction })}
+      ${ledger(report.receipts, { title: "Recebimentos cadastrados no mês (inclui datas futuras, se houver)", category: "Forma", field: "method", format, action: receiptAction })}
     </details>
     <details class="dre-details"><summary>Despesas do mês (${report.expenses.length})</summary>
-      ${ledger(report.expenses, { title: "Despesas do mês", category: "Categoria", field: "categoryLabel", format, action: expenseAction,
+      ${ledger(report.expenses, { title: "Despesas cadastradas no mês (inclui datas futuras, se houver)", category: "Categoria", field: "categoryLabel", format, action: expenseAction,
         headerAction: canWrite ? '<button type="button" class="btn small gray" id="newExpense">+ Nova despesa</button>' : "" })}
     </details>
     ${canWrite ? `${expenseDialog}<dialog id="pixModal" aria-labelledby="paymentTitle"></dialog>` : ""}` :
@@ -229,7 +340,7 @@ export function bindDre(page, period, report, { latestMonth, changeMonth, loadPd
     download.disabled = true;
     download.textContent = "Gerando PDF…";
     try {
-      const [JsPDF, { buildDrePdf }] = await Promise.all([loadPdf(), import("./dre-pdf.js?v=unified1")]);
+      const [JsPDF, { buildDrePdf }] = await Promise.all([loadPdf(), import("./dre-pdf.js?v=complete2")]);
       buildDrePdf(JsPDF, report, format, documentNumber).save(`Solar-Opara-DRE-${period.month}.pdf`);
     } catch (error) {
       console.error(error);

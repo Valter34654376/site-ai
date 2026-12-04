@@ -1,4 +1,4 @@
-import { dreBasis, statementRows } from "./dre.js?v=unified1";
+import { dreBasis, dreContextNote, statementRows } from "./dre.js?v=complete2";
 
 const issueDate = new Intl.DateTimeFormat("pt-BR", {
   timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short",
@@ -119,8 +119,8 @@ export function buildDrePdf(JsPDF, report, { money, dateBR }, documentNumber, is
 
   header();
   const cards = [
-    ["Receitas confirmadas", currency(revenue), `${receipts.length} ${receipts.length === 1 ? "recebimento" : "recebimentos"}`, forest],
-    ["Despesas registradas", currency(costs), `${expenses.length} ${expenses.length === 1 ? "lançamento" : "lançamentos"}`, ink],
+    ["Receitas confirmadas", currency(revenue), `${report.realizedReceiptCount ?? receipts.length} recebimento(s) realizado(s)`, forest],
+    ["Despesas registradas", currency(costs), `${report.realizedExpenseCount ?? expenses.length} lançamento(s) realizado(s)`, ink],
     ["Resultado do mês", currency(result), `Margem ${margin}`, result < 0 ? negative : forest],
   ];
   const gap = 4;
@@ -139,7 +139,7 @@ export function buildDrePdf(JsPDF, report, { money, dateBR }, documentNumber, is
   });
   y += 32;
   fonts(8.5, "normal", muted);
-  const basis = doc.splitTextToSize(dreBasis, width);
+  const basis = doc.splitTextToSize(dreBasis + " Data-base: " + dateBR(report.cutoff || period.end) + ". " + dreContextNote + (report.indicators ? "" : " Indicadores complementares indisponíveis; traços não representam zero."), width);
   doc.text(basis, left, y);
   y += basis.length * 4 + 4;
 
@@ -148,8 +148,8 @@ export function buildDrePdf(JsPDF, report, { money, dateBR }, documentNumber, is
   table("Demonstrativo financeiro do mês", [{ label: "Descrição", width: 128 }, { label: "Valor / margem", width: 54, right: true }],
     statementRows([report]).map(row => [row.kind === "detail" ? "    " + row.label : row.label,
       typeof row.values[0] === "number" ? currency(row.values[0]) : row.values[0]]));
-  table("Recebimentos do mês", ledgerColumns("Forma"), ledgerRows(receipts, "method"));
-  table("Despesas do mês", ledgerColumns("Categoria"), ledgerRows(expenses, "categoryLabel"));
+  table("Recebimentos cadastrados no mês (inclusive futuros)", ledgerColumns("Forma"), ledgerRows(receipts, "method"));
+  table("Despesas cadastradas no mês (inclusive futuras)", ledgerColumns("Categoria"), ledgerRows(expenses, "categoryLabel"));
 
   const pages = doc.getNumberOfPages();
   for (let page = 1; page <= pages; page++) {
