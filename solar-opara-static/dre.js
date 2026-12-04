@@ -68,7 +68,7 @@ export function summarizeDreContext(context, period, today = localDay.format(new
     paid.set(row.receivable_id,(paid.get(row.receivable_id)||0)+amount);
   }
   let due=0, settled=0, outstanding=0, overdue=0, upcoming=0, overdueAll=0, undated=0;
-  let dueCount=0, outstandingCount=0, overdueCount=0;
+  let dueCount=0, outstandingCount=0, overdueCount=0, portfolioOpen=0, portfolioUpcoming=0;
   for (const row of context.receivables) {
     const contract=contracts.get(row.contract_id);
     if (row.status==="cancelled" || contract?.status==="cancelled") continue;
@@ -79,7 +79,11 @@ export function summarizeDreContext(context, period, today = localDay.format(new
     const date=row.due_date;
     // Vencimento hoje não é atraso, seguindo a regra do dashboard.
     if (date && date<cutoff) overdueAll+=balance;
-    if (!date && current) undated+=balance;
+    if (current) {
+      portfolioOpen+=balance;
+      if (!date) undated+=balance;
+      else if (date>=cutoff) portfolioUpcoming+=balance;
+    }
     if (!date || !inPeriod(date,period)) continue;
     due+=amount; settled+=collected; outstanding+=balance; dueCount++;
     if (balance>0) {
@@ -96,6 +100,7 @@ export function summarizeDreContext(context, period, today = localDay.format(new
   }),row=>cents(row.amount));
   return {cutoff,due,settled,outstanding,overdue,upcoming,overdueAll,undated:current?undated:null,
     dueCount,outstandingCount,overdueCount,activeEvents,cumulativeReceipts,cumulativeCosts,
+    portfolioOpen:current?portfolioOpen:null,portfolioUpcoming:current?portfolioUpcoming:null,
     cumulativeBalance:cumulativeReceipts-cumulativeCosts,futureCosts:current?futureCosts:null,
     delinquency:due>0?percent.format(overdue/due):"—",
     projectedReceipts:current?currentMonthReceipts+upcoming:null,
@@ -187,6 +192,8 @@ export function statementRows(reports) {
     section("INDICADORES COMPLEMENTARES"),
     extra("Eventos contratados (ativos ou concluídos)","activeEvents","detail","count"),
     extra("Saldo vencido acumulado (todos os meses)","overdueAll"),
+    extra("Carteira total a receber (mês atual)","portfolioOpen","total"),
+    extra("Carteira a vencer (todos os meses, mês atual)","portfolioUpcoming"),
     extra("Saldo sem vencimento (mês atual)","undated"),
     extra("Recebimentos acumulados registrados","cumulativeReceipts"),
     extra("Despesas acumuladas registradas","cumulativeCosts"),
