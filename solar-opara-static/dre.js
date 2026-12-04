@@ -96,7 +96,7 @@ export function summarizeDreContext(context, period, today = localDay.format(new
   }),row=>cents(row.amount));
   return {cutoff,due,settled,outstanding,overdue,upcoming,overdueAll,undated:current?undated:null,
     dueCount,outstandingCount,overdueCount,activeEvents,cumulativeReceipts,cumulativeCosts,
-    cumulativeBalance:cumulativeReceipts-cumulativeCosts,futureCosts,
+    cumulativeBalance:cumulativeReceipts-cumulativeCosts,futureCosts:current?futureCosts:null,
     delinquency:due>0?percent.format(overdue/due):"—",
     projectedReceipts:current?currentMonthReceipts+upcoming:null,
     projectedBalance:current?cumulativeReceipts-cumulativeCosts+upcoming-futureCosts:null};
@@ -178,7 +178,7 @@ export function statementRows(reports) {
     extra("Total de parcelas com vencimento no mês","due","total"),
     extra("Valor dessas parcelas já pago até a data-base","settled"),
     extra("Saldo a receber dessas parcelas","outstanding","total"),
-    extra("Saldo vencido no mês","overdue"),
+    extra("Saldo vencido das parcelas do mês","overdue"),
     extra("Saldo a vencer no mês (inclui hoje)","upcoming"),
     extra("Parcelas com vencimento no mês","dueCount","detail","count"),
     extra("Parcelas do mês com saldo","outstandingCount","detail","count"),
@@ -186,7 +186,7 @@ export function statementRows(reports) {
     extra("Inadimplência sobre parcelas do mês","delinquency","margin","text"),
     section("INDICADORES COMPLEMENTARES"),
     extra("Eventos contratados (ativos ou concluídos)","activeEvents","detail","count"),
-    extra("Vencidos acumulados até a data-base","overdueAll"),
+    extra("Saldo vencido acumulado (todos os meses)","overdueAll"),
     extra("Saldo sem vencimento (mês atual)","undated"),
     extra("Recebimentos acumulados registrados","cumulativeReceipts"),
     extra("Despesas acumuladas registradas","cumulativeCosts"),
@@ -194,7 +194,7 @@ export function statementRows(reports) {
     section("PROJEÇÃO DO MÊS ATUAL — não realizada"),
     extra("Recebido + parcelas a vencer no mês","projectedReceipts"),
     extra("Despesas futuras já cadastradas","futureCosts"),
-    extra("Saldo projetado sem recuperar atrasados","projectedBalance","total")
+    extra("Saldo acumulado projetado, sem recuperar atrasados","projectedBalance","total")
   ];
 }
 
