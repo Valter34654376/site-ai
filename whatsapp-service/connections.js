@@ -211,12 +211,16 @@ export class Connections {
       try {
         destination = await timeout(verifiedSelfDestination(socket, this.testNumber), 18_000);
       } catch {
-        if (this.running.get(id) === runtime && runtime.socket === socket) this.fail(id, runtime, "identidade_indisponivel");
+        if (this.running.get(id) === runtime && runtime.socket === socket) {
+          console.warn("WhatsApp: consulta de identidade indisponível.");
+          this.fail(id, runtime, "identidade_indisponivel");
+        }
         return;
       }
       if (this.running.get(id) !== runtime || runtime.socket !== socket) return;
       runtime.verifying = false;
       if (!destination) {
+        console.warn("WhatsApp: vínculo recusado pela conferência de identidade.");
         await this.disconnect(id, "service", "numero_nao_autorizado");
         return;
       }
@@ -227,6 +231,7 @@ export class Connections {
       runtime.retries = 0;
       this.store.updateConnection(id, "connected", true, runtime.phone);
       this.store.event(id, "service", "connected");
+      console.info("WhatsApp: vínculo autorizado confirmado.");
       return;
     }
     if (qr) {
