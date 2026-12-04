@@ -176,10 +176,16 @@ export function filterStatementRows(rows, selectedKeys) {
 
 function filterControls(reports,{esc}) {
   const rows=statementRows(reports).filter(row=>!row.heading);
-  return dreFilterGroups.map(([group,label])=>`<fieldset class="dre-filter-group">
-    <legend><label><input type="checkbox" data-dre-group="${group}" checked> ${esc(label)}</label></legend>
-    ${rows.filter(row=>row.group===group).map(row=>`<label><input type="checkbox" data-dre-key="${esc(row.key)}" checked> ${esc(row.label)}</label>`).join("")}
-  </fieldset>`).join("");
+  return dreFilterGroups.map(([group,label])=>{
+    const items=rows.filter(row=>row.group===group);
+    return `<fieldset class="dre-filter-group">
+      <legend><label><input type="checkbox" data-dre-group="${group}" checked> ${esc(label)}</label></legend>
+      <details class="dre-filter-items" data-dre-expand="${group}">
+        <summary>Escolher indicadores <span data-dre-group-count="${group}">${items.length}/${items.length}</span></summary>
+        <div class="dre-filter-options">${items.map(row=>`<label><input type="checkbox" data-dre-key="${esc(row.key)}" checked> ${esc(row.label)}</label>`).join("")}</div>
+      </details>
+    </fieldset>`;
+  }).join("");
 }
 
 export function statementRows(reports) {
@@ -284,9 +290,9 @@ export function renderDre(period, report, { format, canWrite, latestMonth, expen
       <p class="muted" data-dre-comparison-status role="status"></p>
       ${report.indicators?"":'<p role="alert" class="muted">Indicadores complementares indisponíveis nesta consulta. Os valores de caixa continuam disponíveis; traços não significam zero.</p>'}
       <p class="muted">Data-base: ${dateBR(report.cutoff||period.end)}.</p>
-      <details class="dre-filter-panel" open>
-        <summary>Personalizar relatório <span data-dre-filter-count></span></summary>
-        <div class="dre-filter-toolbar">
+      <details class="dre-filter-panel">
+        <summary><span class="dre-filter-summary-title">Filtros do relatório <span data-dre-filter-count></span></span><span class="dre-filter-summary-action">Personalizar</span></summary>
+        <div class="dre-filter-toolbar"><p class="muted">Selecione os grupos ou abra cada grupo para escolher indicadores específicos.</p>
           <button type="button" class="btn small gray" data-dre-select-all>Selecionar tudo</button>
           <button type="button" class="btn small gray" data-dre-select-none>Limpar seleção</button>
         </div>
@@ -298,7 +304,8 @@ export function renderDre(period, report, { format, canWrite, latestMonth, expen
         <p class="muted">A seleção determina quais informações aparecem no relatório e no PDF. Ocultar uma linha não altera os totais nem os dados cadastrados.</p>
       </details>
       <div data-dre-statement>${statementTable([report],period.month,format)}</div>
-      <p class="muted dre-statement-note">Valores em reais, exceto contagens e percentuais. O PDF respeita os indicadores e meses exibidos; lançamentos individuais e edição permanecem no mês de referência. ${dreContextNote}</p>
+      <p class="muted dre-statement-note">O PDF respeita os indicadores e meses exibidos. Edição e lançamentos individuais permanecem no mês de referência.</p>
+      <details class="dre-methodology"><summary>Critérios de cálculo e observações</summary><p class="muted">Valores em reais, exceto contagens e percentuais. ${dreContextNote}</p></details>
     </section>
     <details class="dre-details" data-dre-ledger="receipts"><summary>Recebimentos do mês (${report.receipts.length})</summary>
       ${ledger(report.receipts, { title: "Recebimentos cadastrados no mês (inclui datas futuras, se houver)", category: "Forma", field: "method", format, action: receiptAction })}
@@ -357,7 +364,11 @@ export function bindDre(page, period, report, { latestMonth, changeMonth, loadPd
     const rows=available();
     const chosen=selection();
     const controls=page.querySelector("[data-dre-filters]");
-    if (rebuild) controls.innerHTML=filterControls(visibleReports,format);
+    if (rebuild) {
+      const expanded=new Set([...controls.querySelectorAll("[data-dre-expand][open]")].map(el=>el.dataset.dreExpand));
+      controls.innerHTML=filterControls(visibleReports,format);
+      for (const el of controls.querySelectorAll("[data-dre-expand]")) el.open=expanded.has(el.dataset.dreExpand);
+    }
     for (const input of controls.querySelectorAll("[data-dre-key]")) {
       input.checked=selected(rows.find(row=>row.key===input.dataset.dreKey));
     }
@@ -366,12 +377,14 @@ export function bindDre(page, period, report, { latestMonth, changeMonth, loadPd
       const count=groupRows.filter(selected).length;
       input.checked=count===groupRows.length&&count>0;
       input.indeterminate=count>0&&count<groupRows.length;
+      const counter=controls.querySelector(`[data-dre-group-count="${input.dataset.dreGroup}"]`);
+      if(counter)counter.textContent=count+"/"+groupRows.length;
     }
     for (const input of page.querySelectorAll("[data-dre-include]")) {
       input.checked=included[input.dataset.dreInclude];
     }
     for (const ledger of page.querySelectorAll("[data-dre-ledger]")) ledger.hidden=!included[ledger.dataset.dreLedger];
-    page.querySelector("[data-dre-filter-count]").textContent=" · "+chosen.length+" de "+rows.length+" indicadores";
+    page.querySelector("[data-dre-filter-count]").textContent=chosen.length+" de "+rows.length+" indicadores";
     page.querySelector("[data-dre-statement]").innerHTML=statementTable(visibleReports,period.month,format,chosen);
     download.disabled=exporting||comparing||(!chosen.length&&!included.receipts&&!included.expenses);
   }
