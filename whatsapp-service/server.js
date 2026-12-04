@@ -4,6 +4,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Connections } from "./connections.js";
 import { startActivityNotifications } from "./notifications.js";
+import { PhoneAlerts } from "./phone-alerts.js";
 import { ApiError, phoneNumber, Store } from "./store.js";
 
 process.umask(0o077);
@@ -21,6 +22,9 @@ const testNumber = env.WA_TEST_NUMBER ? phoneNumber(env.WA_TEST_NUMBER) : null;
 mkdirSync(dataPath, { recursive: true, mode: 0o700 });
 const store = new Store(join(dataPath, "whatsapp.sqlite"), env.WA_STORAGE_KEY);
 const connections = new Connections(store, testNumber);
+const phoneAlerts = new PhoneAlerts(store, {
+  owner: env.WA_PUSH_OWNER, publicKey: env.WA_PUSH_PUBLIC_KEY, privateKey: env.WA_PUSH_PRIVATE_KEY, origin: panelOrigin,
+});
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const minute = 60_000;
@@ -115,6 +119,9 @@ const actions = new Map([
   ["/api/whatsapp/disconnect", (body, actor) => connections.disconnect(identifier(body.id), actor)],
   ["/api/whatsapp/recipients", (body, actor) => store.addRecipient(cleanText(body.name, 80), phoneNumber(body.phone), actor)],
   ["/api/whatsapp/messages", enqueue],
+  ["/api/whatsapp/push-subscribe", (body, actor) => phoneAlerts.subscribe(actor, body)],
+  ["/api/whatsapp/push-unsubscribe", (body, actor) => phoneAlerts.unsubscribe(actor, body.endpoint)],
+  ["/api/whatsapp/push-test", (body, actor) => phoneAlerts.test(actor, body.endpoint)],
 ]);
 
 function send(response, status, payload) {
@@ -136,7 +143,7 @@ const server = createServer({ requestTimeout: 15_000, headersTimeout: 8000, maxH
       limit("internal", 30);
       return send(response, 202, enqueue(await jsonBody(request), "internal"));
     }
-    const read = request.method === "GET" && path === "/api/whatsapp/state";
+    const read = request.method === "GET" && ["/api/whatsapp/state", "/api/whatsapp/push"].includes(path);
     const action = request.method === "POST" ? actions.get(path) : null;
     if (!read && !action) throw new ApiError(404, "Rota não encontrada.");
     if ((request.headers.origin && request.headers.origin !== panelOrigin) || (action && request.headers.origin !== panelOrigin)) {
@@ -145,6 +152,10 @@ const server = createServer({ requestTimeout: 15_000, headersTimeout: 8000, maxH
     const actor = await panelAdmin(request);
     if (read) {
       limit(`read:${actor}`, 40);
+      if (path.endsWith("/push")) {
+        phoneAlerts.requireOwner(actor);
+        return send(response, 200, { publicKey: phoneAlerts.publicKey });
+      }
       return send(response, 200, connections.snapshot());
     }
     limit(`write:${actor}`, 12);
@@ -158,12 +169,14 @@ const server = createServer({ requestTimeout: 15_000, headersTimeout: 8000, maxH
 });
 
 connections.restore();
+const stopPhoneAlerts = phoneAlerts.start();
 const stopActivityNotifications = startActivityNotifications({
-  store, supabase, publishableKey, testNumber, token: env.WA_NOTIFY_TOKEN, target: env.WA_NOTIFY_TARGET,
+  store, phoneAlerts, supabase, publishableKey, testNumber, token: env.WA_NOTIFY_TOKEN, target: env.WA_NOTIFY_TARGET,
 });
 server.listen(Number(env.PORT || 8080), "::", () => console.log("Central de WhatsApp pronta."));
 function shutdown() {
   stopActivityNotifications();
+  stopPhoneAlerts();
   connections.stop();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 5000).unref();

@@ -28,7 +28,7 @@ export function activityMessage(kind, payload) {
     ...fields.filter(([, value]) => value).map(([label, value]) => `${label} · ${value}`)].join("\n");
 }
 
-export function startActivityNotifications({ store, supabase, publishableKey, testNumber, token, target }) {
+export function startActivityNotifications({ store, phoneAlerts, supabase, publishableKey, testNumber, token, target }) {
   if (!token && !target) return () => {};
   if (!/^[a-f0-9]{64}$/.test(token || "") || !testNumber || target !== testNumber) {
     console.warn("Avisos automáticos do WhatsApp aguardam configuração do destino autorizado.");
@@ -59,8 +59,6 @@ export function startActivityNotifications({ store, supabase, publishableKey, te
 
   async function tick() {
     if (stopped || busy) return;
-    const connection = store.connections().find(row => row.enabled && row.phone === target && row.status === "connected");
-    if (!connection) return;
     busy = true;
     const ack = [];
     try {
@@ -68,22 +66,22 @@ export function startActivityNotifications({ store, supabase, publishableKey, te
         for (const event of await dispatch()) {
           if (stopped) break;
           if (!eventKey.test(event.id)) throw new Error("Chave de evento inválida.");
-          store.queueActivity({
-            requestKey: event.id,
-            connectionId: connection.id,
-            text: activityMessage(event.kind, event.payload),
-            testNumber: target,
-          });
+          store.stageActivity(event.id, activityMessage(event.kind, event.payload), target);
+          phoneAlerts.enqueue(event.id, event.kind);
           ack.push(event.id);
         }
-      } catch (error) {
-        if (!(error instanceof ApiError && [409, 429].includes(error.status))) throw error;
       } finally {
         if (ack.length) await dispatch(ack);
       }
     } catch {
       if (!unavailable) console.warn("WhatsApp: fila de avisos temporariamente indisponível.");
       unavailable = true;
+    }
+    try {
+      const connection = !stopped && store.connections().find(row => row.enabled && row.phone === target && row.status === "connected");
+      if (connection) store.flushActivities(connection.id, target);
+    } catch (error) {
+      if (!(error instanceof ApiError && [409, 429].includes(error.status))) console.warn("WhatsApp: transferência de avisos pendente.");
     } finally {
       busy = false;
     }

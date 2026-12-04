@@ -4,7 +4,8 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>Solar Opará Gestão</title>
-<link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="apple-touch-icon" href="/favicon.svg">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="apple-touch-icon" href="/painel-icon-192.png">
+<link rel="manifest" href="/solar-opara.webmanifest">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap');
 :root{
@@ -71,7 +72,7 @@ table input,table select{min-width:180px}
 <link rel="stylesheet" href="/expenses.css?v=4">
 <link rel="stylesheet" href="/panel-appearance.css?v=4">
 <link rel="stylesheet" href="/dre.css?v=layout4">
-<link rel="stylesheet" href="/whatsapp.css?v=3">
+<link rel="stylesheet" href="/whatsapp.css?v=4">
 </head>
 <body><div id="app"></div>
 <script type="module">
@@ -81,7 +82,7 @@ import { loadDashboard, renderDashboard, bindDashboard, readRows } from "./dashb
 import { bindPaymentSetup, openOnlinePayment, paymentRequest, renderPaymentSetup } from "./payments-online.js";
 import { bindExpenses, renderExpenses, renderExpenseDialog } from "./expenses.js?v=6";
 import { bindDre, currentDreMonth, drePeriod, loadDre, loadDreComparison, renderDre } from "./dre.js?v=layout4";
-import { bindWhatsApp, renderWhatsApp } from "./whatsapp.js?v=3";
+import { bindWhatsApp, renderWhatsApp } from "./whatsapp.js?v=4";
 import { openEditParcelModal } from "./parcel-edit.js?v=4";
 import {
  createReceivableWithAudit,

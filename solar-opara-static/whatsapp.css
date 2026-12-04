@@ -28,6 +28,10 @@
 .wa-page button:disabled { opacity: .5; cursor: default; }
 .wa-history p { margin: 0; }
 .wa-send-hint { margin: 0 0 12px; font-size: .85rem; }
+.wa-phone-alerts:not([hidden]) { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.wa-phone-alerts h2 { margin-bottom: 5px; }
+.wa-phone-alerts p { margin: 0; }
+.wa-phone-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 930px) {
   .wa-layout { grid-template-columns: 1fr; gap: 0; }
 }

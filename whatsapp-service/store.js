@@ -55,6 +55,10 @@ export class Store {
       CREATE TABLE IF NOT EXISTS duplicate_requests (
         request_key TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES messages(id), actor TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS activity_buffer (
+        request_key TEXT PRIMARY KEY, destination TEXT NOT NULL, content BLOB, created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS activity_buffer_pending ON activity_buffer(created_at) WHERE content IS NOT NULL;
       CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY, connection_id TEXT REFERENCES connections(id),
         actor TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL
@@ -164,6 +168,19 @@ export class Store {
       this.event(null, actor, "recipient_added");
       return { id, name, phone };
     });
+  }
+
+  stageActivity(requestKey, text, destination) {
+    this.db.prepare("INSERT INTO activity_buffer VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING")
+      .run(requestKey, destination, this.seal(text, "activity:" + requestKey), Date.now());
+  }
+
+  flushActivities(connectionId, testNumber) {
+    const pending = this.db.prepare("SELECT request_key, content FROM activity_buffer WHERE destination = ? AND content IS NOT NULL ORDER BY created_at LIMIT 10").all(testNumber);
+    for (const row of pending) {
+      this.queueActivity({ requestKey: row.request_key, connectionId, testNumber, text: this.unseal(row.content, "activity:" + row.request_key) });
+      this.db.prepare("UPDATE activity_buffer SET content = NULL WHERE request_key = ?").run(row.request_key);
+    }
   }
 
   queueActivity({ connectionId, text, requestKey, testNumber }) {

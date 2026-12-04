@@ -1,3 +1,5 @@
+import { bindPhoneAlerts } from "./phone-alerts.js";
+
 const statusLabels = {
   disconnected: "Desconectada", connecting: "Conectando", pairing: "Aguardando leitura",
   verifying: "Conferindo número", reconnecting: "Reconectando", connected: "Conectada", error: "Erro de conexão",
@@ -38,6 +40,14 @@ export function renderWhatsApp(allowed) {
   return `<section class="wa-page" aria-labelledby="wa-title">
     <header class="top"><div><h1 id="wa-title">WhatsApp</h1><p class="muted">Conexões, destinatários e envios de teste do Solar Opará.</p></div></header>
     <div class="wa-status" data-wa-status role="status">Carregando a central…</div>
+    <section class="card wa-phone-alerts" aria-labelledby="wa-phone-title" data-phone-alerts hidden>
+      <div><h2 id="wa-phone-title">Alertas no celular</h2><p class="muted" data-phone-status role="status"></p></div>
+      <div class="wa-phone-actions">
+        <button type="button" class="btn" data-phone-activate hidden>Ativar neste aparelho</button>
+        <button type="button" class="btn" data-phone-test hidden>Testar alerta</button>
+        <button type="button" class="btn gray" data-phone-deactivate hidden>Desativar neste aparelho</button>
+      </div>
+    </section>
     <div class="wa-layout">
       <section class="card wa-connections" aria-labelledby="wa-connections">
         <h2 id="wa-connections">Conexões</h2>
@@ -97,7 +107,11 @@ export function bindWhatsApp(page, { sessionToken, esc, notify }) {
       signal: AbortSignal.timeout(12_000),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || "Central indisponível. Tentando reconectar.");
+    if (!response.ok) {
+      const error = new Error(data.error || "Central indisponível. Tentando reconectar.");
+      error.status = response.status;
+      throw error;
+    }
     return data;
   }
 
@@ -222,4 +236,5 @@ export function bindWhatsApp(page, { sessionToken, esc, notify }) {
   };
 
   refresh();
+  bindPhoneAlerts(find("[data-phone-alerts]"), api).catch(() => {});
 }
