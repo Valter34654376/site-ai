@@ -80,6 +80,64 @@
   border-radius: 0;
   box-shadow: none;
 }
+.charge-status-cell { width: 240px; min-width: 190px; }
+.charge-status-box {
+  display: grid;
+  justify-items: start;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  background: #f8f9fb;
+}
+.charge-status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #e8ebf0;
+  color: #394151;
+  font-size: .82rem;
+  font-weight: 750;
+}
+.charge-status-tag::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.charge-status-tag[data-tone="paid"] { background: #e0f3e8; color: #1b6041; }
+.charge-status-tag[data-tone="pending"] { background: #fff1d2; color: #77500e; }
+.charge-status-tag[data-tone="overdue"] { background: #fae7e4; color: #8d3731; }
+.charge-status-tag[data-tone="partial"] { background: #e6eefb; color: #304e83; }
+.charge-status-actions { display: grid; gap: 6px; width: 100%; }
+.panel-shell .main .charge-status-actions .btn {
+  min-height: 38px;
+  padding: 8px 10px;
+  white-space: normal;
+  transition: background-color .18s ease, filter .18s ease, transform .18s ease;
+}
+.panel-shell .main .btn.charge-mark-paid { color: #fff; background: #1f6045; }
+.panel-shell .main .btn.charge-reopen { color: #794719; background: #fff8ee; border: 1px solid #d4b894; }
+
+@media (max-width: 960px) {
+  .panel-shell .main .charge-table table { display: block; min-width: 0; }
+  .charge-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .charge-table tbody { display: grid; }
+  .charge-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "amount due" "status status" "method method" "actions actions";
+    gap: 10px 14px;
+    padding: 14px 16px;
+  }
+  .charge-table tbody tr + tr { border-top: 1px solid var(--panel-border); }
+  .panel-shell .main .charge-table td { display: block; min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
+  .panel-shell .main .charge-table tbody tr:hover td { background: transparent; }
+  .charge-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 5px; color: var(--panel-muted); font-size: .73rem; font-weight: 700; }
+  .charge-amount { grid-area: amount; }
+  .charge-due { grid-area: due; }
+  .charge-status-cell { grid-area: status; width: auto; }
+  .charge-method { grid-area: method; }
+  .charge-row-actions { grid-area: actions; }
+  .panel-shell .main .charge-status-actions .btn { min-height: 44px; }
+}
 
 .panel-shell .main .table-wrap {
   width: 100%;

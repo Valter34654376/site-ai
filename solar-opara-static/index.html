@@ -70,7 +70,7 @@ table input,table select{min-width:180px}
 <link rel="stylesheet" href="/dashboard.css">
 <link rel="stylesheet" href="/payments-online.css">
 <link rel="stylesheet" href="/expenses.css?v=4">
-<link rel="stylesheet" href="/panel-appearance.css?v=4">
+<link rel="stylesheet" href="/panel-appearance.css?v=5">
 <link rel="stylesheet" href="/dre.css?v=layout4">
 <link rel="stylesheet" href="/whatsapp.css?v=6">
 </head>
@@ -961,16 +961,16 @@ async function receber(){
   if(cancelled)group.cancelledCount++;
   else group.outstanding+=balance;
   if(late)group.overdue++;
-  const label=cancelled?"CANCELADO":full?"PAGO":late?(partial?"PARCIAL / ATRASADO":"ATRASADO"):partial?"PARCIAL":"PENDENTE";
-  const cls=full?"paid":late?"late":"";
+  const label=cancelled?"Cancelado":full?"Pago":late?(partial?"Parcial / Atrasado":"Atrasado"):partial?"Parcial":"Pendente";
+  const statusTone=cancelled?"cancelled":full?"paid":late?"overdue":partial?"partial":"pending";
   const online=protectedReceivables.has(item.id);
   const eligible=canRecordPayment()&&!full&&!cancelled&&total>paid&&["active","completed"].includes(item.so_contracts?.status);
   const id=esc(item.id);
   const openParcel=canRecordPayment()&&!online&&!cancelled?
    '<div class="row record-primary-action"><button type="button" class="btn small gray" data-pix="'+id+'">Abrir parcela</button></div>':"";
   const manualStatus=canRecordPayment()&&!online&&!cancelled?[
-   balance>0?'<button type="button" class="btn small gray" data-pix="'+id+'">Marcar como pago</button>':"",
-   paid>0&&!bankReceivables.has(item.id)?'<button type="button" class="btn small gray" data-reopen-payment="'+id+'">Marcar como não pago</button>':""
+   balance>0?'<button type="button" class="btn charge-mark-paid" data-pix="'+id+'">Marcar como pago</button>':"",
+   paid>0&&!bankReceivables.has(item.id)?'<button type="button" class="btn charge-reopen" data-reopen-payment="'+id+'">Marcar como não pago</button>':""
   ].join(""):"";
   const actions=[
    canRecordPayment()&&(online||eligible)?'<button type="button" class="btn small" data-online-payment="'+id+'">'+(online?"Ver link":"Link de pagamento")+'</button>':"",
@@ -978,11 +978,11 @@ async function receber(){
    !online?recordDeleteButton("delete-parcel",id):"",
    !online?'<button type="button" class="btn small gray" data-print-charge="'+id+'">Imprimir cobrança</button>':""
   ].join("");
-  group.rows.push('<tr><td>'+dateBR(item.due_date)+'</td><td>'+money(item.amount)+'<br><small class="muted">'+esc(item.description)+'</small>'+openParcel+'</td>'+
-   '<td>'+esc(item.so_contracts?.payment_terms||"PIX")+'</td><td><span class="badge '+cls+'">'+label+'</span>'+
-   (partial?'<br><small class="muted">Recebido '+money(paid/100)+'</small>':"")+
-   (online?'<br><small class="muted">Cobrança online</small>':"")+
-   (manualStatus?'<div class="row record-primary-action">'+manualStatus+'</div>':"")+'</td><td><div class="row">'+actions+'</div></td></tr>');
+  group.rows.push('<tr><td class="charge-due" data-label="Vencimento">'+dateBR(item.due_date)+'</td><td class="charge-amount" data-label="Parcela"><strong>'+money(item.amount)+'</strong><br><small class="muted">'+esc(item.description)+'</small>'+openParcel+'</td>'+
+   '<td class="charge-method" data-label="Forma">'+esc(item.so_contracts?.payment_terms||"PIX")+'</td><td class="charge-status-cell" data-label="Status"><div class="charge-status-box"><span class="charge-status-tag" data-tone="'+statusTone+'">'+label+'</span>'+
+   (partial?'<small class="muted">Recebido '+money(paid/100)+'</small>':"")+
+   (online?'<small class="muted">Cobrança online</small>':"")+
+   (manualStatus?'<div class="charge-status-actions">'+manualStatus+'</div>':"")+'</div></td><td class="charge-row-actions"><div class="row">'+actions+'</div></td></tr>');
  }
  const plans=Array.from(groups,([key,group])=>{
   const {contract,rows,overdue,outstanding,cancelledCount}=group;
