@@ -13,6 +13,8 @@ const eventLabels = {
   connection_error: "Falha de conexão", unlink_on_phone: "Remoção no aparelho pendente",
   recipient_added: "Destinatário cadastrado", message_queued: "Mensagem entrou na fila",
   notification_recipient_changed: "Destinatário dos avisos alterado",
+  notification_recipient_enabled: "Número adicionado à transmissão",
+  notification_recipient_disabled: "Número removido da transmissão",
   message_sent: "Mensagem submetida", message_accepted: "WhatsApp aceitou a mensagem", message_delivered: "Entrega confirmada",
   message_unknown: "Envio sem confirmação", message_failed: "Envio recusado",
 };
@@ -25,7 +27,7 @@ const reasons = {
   desconectado: "Sessão desconectada", interrupcao: "Serviço reiniciado durante o envio",
   resposta_indisponivel: "Não foi possível confirmar o envio", sem_confirmacao_whatsapp: "O WhatsApp ainda não confirmou este envio",
   recusa_whatsapp: "O WhatsApp recusou este envio", destino_nao_autorizado: "Destino bloqueado",
-  destino_alterado: "Contato anterior substituído", destino_sem_whatsapp: "O WhatsApp não encontrou este número",
+  destino_alterado: "Número removido da transmissão", destino_sem_whatsapp: "O WhatsApp não encontrou este número",
   consulta_destino_indisponivel: "Não foi possível conferir o destinatário no WhatsApp",
 };
 
@@ -63,20 +65,14 @@ export function renderWhatsApp(allowed) {
       </section>
       <div class="wa-forms">
         <section class="card" aria-labelledby="wa-recipients">
-          <h2 id="wa-recipients">Quem recebe os avisos</h2>
-          <p class="muted wa-send-hint" data-wa-current-recipient role="status"></p>
-          <form data-wa-form="notification-recipient">
-            <label>Contato<select name="recipientId" required><option value="">Selecione</option></select></label>
-            <button class="btn" type="submit" disabled>Salvar destinatário</button>
+          <h2 id="wa-recipients">Lista de transmissão</h2>
+          <p class="muted wa-send-hint">Cada número recebe os avisos do painel no próprio WhatsApp.</p>
+          <form data-wa-form="notification-recipients" class="wa-create">
+            <label>Número com DDI e DDD<input name="phone" type="tel" required maxlength="25" placeholder="+55 (38) 99999-9999"></label>
+            <button class="btn" type="submit">Adicionar número</button>
           </form>
-          <details class="wa-add-recipient">
-            <summary>Cadastrar outro contato</summary>
-            <form data-wa-form="recipients">
-              <label>Nome<input name="name" required maxlength="80"></label>
-              <label>Número com DDI e DDD<input name="phone" type="tel" required maxlength="25" placeholder="+55"></label>
-              <button class="btn gray" type="submit">Cadastrar contato</button>
-            </form>
-          </details>
+          <p class="muted wa-list-empty" data-wa-list-empty>Nenhum número cadastrado.</p>
+          <ul class="wa-recipient-list" data-wa-recipient-list></ul>
         </section>
         <section class="card" aria-labelledby="wa-send">
           <h2 id="wa-send">Envio de teste</h2>
@@ -105,11 +101,7 @@ export function bindWhatsApp(page, { sessionToken, esc, notify }) {
   const find = selector => page.querySelector(selector);
   const status = find("[data-wa-status]");
   const send = find('[data-wa-form="messages"]');
-  const recipientForm = find('[data-wa-form="notification-recipient"]');
-  const recipientSelect = recipientForm.elements.recipientId;
-  const recipientButton = recipientForm.querySelector("button");
   let timer, pending, snapshot, latest;
-  let pendingRecipientId;
   const setStatus = text => { if (status.textContent !== text) status.textContent = text; };
 
   async function api(action, values) {
@@ -129,25 +121,19 @@ export function bindWhatsApp(page, { sessionToken, esc, notify }) {
     return data;
   }
 
-  function updateSelect(select, options, text, initial = "") {
+  function updateSelect(select, options, text) {
     const saved = select.value;
     select.innerHTML = '<option value="">Selecione</option>' + options
       .map(item => `<option value="${esc(item.id)}">${esc(text(item))}</option>`).join("");
     if (options.some(item => item.id === saved)) select.value = saved;
-    else if (options.some(item => item.id === initial)) select.value = initial;
     else if (options.length === 1) select.value = options[0].id;
   }
 
-  const contactLabel = item => `${item.name} (+${item.phone})`;
-
-  function updateRecipientButton() {
-    const selected = latest?.recipients.find(item => item.id === recipientSelect.value);
-    recipientButton.disabled = !selected || selected.phone === latest.recipientNumber || !latest.senderNumber;
-  }
+  const contactLabel = item => item.name ? `${item.name} (+${item.phone})` : `+${item.phone}`;
 
   function render(data) {
     data.senderNumber ??= data.testNumber;
-    data.recipientNumber ??= data.testNumber;
+    data.notificationRecipients ??= data.recipients.filter(item => item.phone === (data.recipientNumber ?? data.testNumber));
     latest = data;
     const linked = data.connections.some(item => item.status === "connected" && item.phone === data.senderNumber);
     setStatus(data.senderNumber
@@ -170,23 +156,16 @@ export function bindWhatsApp(page, { sessionToken, esc, notify }) {
       </li>`;
     }).join("");
     const eligible = data.connections.filter(item => item.enabled && item.phone === data.senderNumber);
-    const recipients = data.recipients.filter(item => item.phone === data.recipientNumber);
-    const selectedContact = recipients[0];
-    find("[data-wa-current-recipient]").textContent = selectedContact ? `Recebendo avisos · ${contactLabel(selectedContact)}`
-      : data.recipientNumber ? `Número configurado · +${data.recipientNumber}` : "Escolha quem vai receber os avisos automáticos.";
-    updateSelect(recipientSelect, data.recipients.filter(item => item.phone !== data.senderNumber), contactLabel, selectedContact?.id);
-    if (pendingRecipientId && data.recipients.some(item => item.id === pendingRecipientId)) {
-      recipientSelect.value = pendingRecipientId;
-      pendingRecipientId = null;
-    }
-    if (!recipientForm.dataset.saving) updateRecipientButton();
+    const recipients = data.notificationRecipients;
+    find("[data-wa-list-empty]").hidden = recipients.length > 0;
+    find("[data-wa-recipient-list]").innerHTML = recipients.map(item => `<li><span>${esc(contactLabel(item))}</span>
+      <button class="btn gray" type="button" aria-label="Remover +${esc(item.phone)}" data-wa-action="remove-notification-recipient" data-wa-phone="${esc(item.phone)}">Remover</button></li>`).join("");
     const hint = find("[data-wa-send-hint]");
     const awaiting = data.connections.some(item => item.status === "verifying");
     hint.textContent = awaiting ? "Aguarde enquanto o WhatsApp confirma o número."
       : !eligible.length ? "Vincule a conexão por QR Code para liberar o envio."
-      : !recipients.length ? "Cadastre o contato que receberá os avisos."
+      : !recipients.length ? "Adicione um número à lista de transmissão."
       : !eligible.some(item => item.status === "connected") ? "A fila enviará a mensagem quando a conexão voltar."
-      : data.senderNumber === data.recipientNumber ? "Confira o teste na conversa Mensagem para você."
       : "Confira a entrega na conversa com o WhatsApp remetente.";
     hint.hidden = !data.senderNumber;
     updateSelect(send.elements.connectionId, eligible, item => item.label);
@@ -231,37 +210,28 @@ export function bindWhatsApp(page, { sessionToken, esc, notify }) {
         values.requestKey = form.dataset.requestKey ||= crypto.randomUUID();
         form.dataset.sending = "1";
       }
-      if (type === "notification-recipient") {
-        const contact = latest.recipients.find(item => item.id === values.recipientId);
-        if (!contact || !confirm(`Confirma que ${contactLabel(contact)} autorizou receber os avisos do painel? Envios pendentes para o contato anterior serão cancelados.`)) return;
+      if (type === "notification-recipients") {
+        if (!confirm(`O número ${values.phone.trim()} autorizou receber avisos de contratos, pagamentos e eventos?`)) return;
         values.authorized = true;
-        form.dataset.saving = "1";
       }
       button.disabled = true;
       try {
         const result = await api(type, values);
         form.reset();
         delete form.dataset.requestKey;
-        if (type === "recipients") {
-          pendingRecipientId = result.id;
-          form.closest("details").open = false;
-        }
         notify(type === "messages" ? (result.duplicate ? "Envio já registrado." : "Mensagem adicionada à fila.")
-          : type === "notification-recipient" ? "Destinatário dos avisos atualizado." : "Cadastro concluído.");
+          : type === "notification-recipients" ? "Número na lista de transmissão." : "Cadastro concluído.");
       } catch (error) {
         notify(error.message);
       } finally {
         delete form.dataset.sending;
-        delete form.dataset.saving;
-        if (type === "notification-recipient") updateRecipientButton();
-        else button.disabled = type === "messages" && (!latest?.connections.some(item => item.enabled && item.phone === latest.senderNumber)
-          || !latest?.recipients.some(item => item.phone === latest.recipientNumber));
+        button.disabled = type === "messages" && (!latest?.connections.some(item => item.enabled && item.phone === latest.senderNumber)
+          || !latest?.notificationRecipients.length);
         snapshot = null;
         refresh();
       }
     };
   }
-  recipientSelect.onchange = updateRecipientButton;
   send.oninput = () => { if (!send.dataset.sending) delete send.dataset.requestKey; };
 
   page.onclick = async event => {
@@ -269,10 +239,13 @@ export function bindWhatsApp(page, { sessionToken, esc, notify }) {
     if (!button || button.disabled) return;
     const action = button.dataset.waAction;
     if (action === "disconnect" && !confirm("Desconectar o WhatsApp e cancelar os envios ainda na fila?")) return;
+    const phone = button.dataset.waPhone;
+    if (phone && !confirm(`Remover +${phone} da lista e cancelar os avisos pendentes para esse número?`)) return;
     button.disabled = true;
     try {
-      const result = await api(action, { id: button.dataset.waId });
+      const result = await api(action, phone ? { phone } : { id: button.dataset.waId });
       if (action === "disconnect") notify(result.revoked ? "Dispositivo desconectado." : "Sessão local encerrada. Confira o aparelho na lista do WhatsApp.");
+      if (phone) notify("Número removido da lista de transmissão.");
     } catch (error) {
       notify(error.message);
     } finally {

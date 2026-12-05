@@ -66,7 +66,7 @@ test("sends through the verified sender to the registered address of the selecte
   const item = { id: "message", connection_id: "shop", phone: approved, content: "encrypted" };
   const calls = [];
   const store = {
-    notificationRecipient: () => ({ phone: approved }),
+    isNotificationRecipient: phone => phone === approved,
     claim: () => item,
     unseal: () => "Aviso local",
     registerProviderId: () => {},
@@ -84,7 +84,7 @@ test("sends through the verified sender to the registered address of the selecte
       return { key: { id: messageId } };
     },
   };
-  const connections = new Connections(store, senderNumber, approved);
+  const connections = new Connections(store, senderNumber);
   connections.running.set("shop", { ready: true, phone: senderNumber, destination: senderAddress, socket });
   await connections.deliverNext();
   assert.deepEqual(calls, [{ address: canonical, content: { text: "Aviso local" } }, { status: "accepted", detail: null }]);

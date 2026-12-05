@@ -39,12 +39,12 @@ test("locks pilot sends, deduplicates, spaces claims, and never retries a send i
     const testNumber = phoneNumber("+55 (00) 90000-0000");
     const recipientId = store.addRecipient("Autorizado para teste local", testNumber, "admin").id;
     const other = store.addRecipient("Outro", "5500900000001", "admin").id;
-    const values = { connectionId, recipientId, text: "teste local", requestKey: randomUUID(), actor: "admin",
-      senderNumber: testNumber, recipientNumber: testNumber };
+    store.migrateNotificationRecipients(testNumber);
+    const values = { connectionId, recipientId, text: "teste local", requestKey: randomUUID(), actor: "admin", senderNumber: testNumber };
     assert.throws(() => store.queue({ ...values, senderNumber: null }), /autorização/);
     assert.throws(() => store.queue(values), /Vincule/);
     store.updateConnection(connectionId, "connected", true, testNumber);
-    assert.throws(() => store.queue({ ...values, recipientId: other }), /destinatário dos avisos/);
+    assert.throws(() => store.queue({ ...values, recipientId: other }), /lista de transmissão/);
     const first = store.queue(values);
     assert.equal(store.queue(values).id, first.id);
     const alias = { ...values, requestKey: randomUUID() };
@@ -76,7 +76,7 @@ test("locks pilot sends, deduplicates, spaces claims, and never retries a send i
   }
 });
 
-test("persists a different recipient and cancels pending activity for the previous contact", () => {
+test("migrates the previous recipient and removes only the selected phone's pending activity", () => {
   const dir = mkdtempSync(join(tmpdir(), "solar-wa-route-"));
   const path = join(dir, "state.sqlite");
   const key = randomBytes(32).toString("hex");
@@ -84,28 +84,35 @@ test("persists a different recipient and cancels pending activity for the previo
   try {
     const senderNumber = "550037400000";
     const previous = store.addRecipient("Anterior", "5500990000000", "admin");
-    const next = store.addRecipient("Próximo", "5500990000001", "admin");
-    const senderContact = store.addRecipient("Remetente", senderNumber, "admin");
+    const nextPhone = "5500990000001";
+    store.db.prepare("INSERT INTO metadata VALUES ('notification_recipient', ?)").run(previous.id);
+    const legacy = randomUUID();
+    store.db.prepare("INSERT INTO activity_buffer VALUES (?, ?, ?, ?)")
+      .run(legacy, previous.phone, store.seal("Aviso anterior", "activity:" + legacy), Date.now());
+    store.migrateNotificationRecipients("5500990000002");
+    assert.deepEqual(store.notificationRecipients().map(r => r.phone), [previous.phone]);
+    assert.equal(store.stageActivity(legacy, [{ phone: previous.phone, text: "Aviso anterior" }]), false);
+    assert.throws(() => store.enableNotificationRecipient(senderNumber, "admin", senderNumber), /diferente/);
+    const next = store.enableNotificationRecipient(nextPhone, "admin", senderNumber);
+    assert.equal(store.enableNotificationRecipient(nextPhone, "admin", senderNumber).id, next.id);
     const { id: connectionId } = store.addConnection("Loja", "admin");
-    const pending = randomUUID();
     store.updateConnection(connectionId, "connected", true, senderNumber);
-    store.stageActivity(randomUUID(), "Aviso que já entrou na fila", previous.phone);
-    store.flushActivities(connectionId, senderNumber, previous.phone);
-    store.stageActivity(pending, "Aviso ainda no buffer", previous.phone);
-    assert.deepEqual({ ...store.notificationRecipient(previous.phone) }, previous);
-    assert.throws(() => store.setNotificationRecipient(senderContact.id, "admin", previous.phone, senderNumber), /diferente/);
-    assert.deepEqual({ ...store.setNotificationRecipient(next.id, "admin", previous.phone, senderNumber) }, next);
-    assert.equal(store.summary().messages[0].status, "cancelled");
-    assert.equal(store.db.prepare("SELECT content FROM activity_buffer WHERE request_key = ?").get(pending).content, null);
+    const deliveries = [previous, next].map(r => ({ phone: r.phone, text: "Aviso" }));
+    store.stageActivity(randomUUID(), deliveries);
+    store.flushActivities(connectionId, senderNumber);
+    store.stageActivity(randomUUID(), deliveries);
+    store.disableNotificationRecipient(previous.phone, "admin");
+    assert.equal(store.summary().messages.filter(m => m.status === "cancelled").length, 2);
+    assert.equal(store.db.prepare("SELECT count(*) AS count FROM activity_buffer WHERE destination = ? AND content IS NOT NULL").get(previous.phone).count, 0);
     store.db.close();
     store = new Store(path, key);
-    assert.deepEqual({ ...store.notificationRecipient(previous.phone) }, next);
-    const values = { connectionId, recipientId: next.id, text: "Novo teste", requestKey: randomUUID(), actor: "admin",
-      senderNumber, recipientNumber: next.phone };
-    assert.throws(() => store.queue({ ...values, recipientId: previous.id }), /destinatário dos avisos/);
+    store.migrateNotificationRecipients(previous.phone);
+    assert.deepEqual(store.notificationRecipients().map(r => r.phone), [next.phone]);
+    const values = { connectionId, recipientId: next.id, text: "Novo teste", requestKey: randomUUID(), actor: "admin", senderNumber };
+    assert.throws(() => store.queue({ ...values, recipientId: previous.id }), /lista de transmissão/);
     assert.equal(store.queue(values).status, "queued");
     assert.equal(store.claim([connectionId]).phone, next.phone);
-    assert.throws(() => store.setNotificationRecipient(previous.id, "admin", previous.phone, senderNumber), /em andamento/);
+    assert.throws(() => store.disableNotificationRecipient(next.phone, "admin"), /em andamento/);
   } finally {
     if (store.db.isOpen) store.db.close();
     rmSync(dir, { recursive: true, force: true });

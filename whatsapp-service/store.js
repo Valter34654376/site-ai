@@ -42,6 +42,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS recipients (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS notification_recipients (
+        phone TEXT PRIMARY KEY REFERENCES recipients(phone)
+      );
       CREATE TABLE IF NOT EXISTS messages (
         id TEXT PRIMARY KEY, request_key TEXT NOT NULL UNIQUE,
         connection_id TEXT NOT NULL REFERENCES connections(id), recipient_id TEXT NOT NULL REFERENCES recipients(id),
@@ -59,6 +62,7 @@ export class Store {
         request_key TEXT PRIMARY KEY, destination TEXT NOT NULL, content BLOB, created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS activity_buffer_pending ON activity_buffer(created_at) WHERE content IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS activity_events (id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY, connection_id TEXT REFERENCES connections(id),
         actor TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL
@@ -158,75 +162,108 @@ export class Store {
 
   addRecipient(name, phone, actor) {
     return this.transaction(() => {
-      const existing = this.db.prepare("SELECT id FROM recipients WHERE phone = ?").get(phone);
-      if (existing) throw new ApiError(409, "Este número já está cadastrado.");
-      if (this.db.prepare("SELECT count(*) AS total FROM recipients").get().total >= 500) {
-        throw new ApiError(409, "Limite de destinatários atingido.");
-      }
-      const id = randomUUID();
-      this.db.prepare("INSERT INTO recipients VALUES (?, ?, ?, ?)").run(id, name, phone, Date.now());
-      this.event(null, actor, "recipient_added");
-      return { id, name, phone };
+      if (this.recipient(phone)) throw new ApiError(409, "Este número já está cadastrado.");
+      return this.insertRecipient(name, phone, actor);
     });
   }
 
-  notificationRecipient(defaultPhone) {
-    return this.db.prepare(`SELECT id, name, phone FROM recipients
-      WHERE id = (SELECT value FROM metadata WHERE name = 'notification_recipient')`).get()
-      || this.db.prepare("SELECT id, name, phone FROM recipients WHERE phone = ?").get(defaultPhone)
-      || (defaultPhone ? { phone: defaultPhone } : null);
+  recipient(phone) {
+    return this.db.prepare("SELECT id, name, phone FROM recipients WHERE phone = ?").get(phone);
   }
 
-  setNotificationRecipient(id, actor, defaultPhone, senderNumber) {
+  insertRecipient(name, phone, actor) {
+    if (this.db.prepare("SELECT count(*) AS total FROM recipients").get().total >= 500) {
+      throw new ApiError(409, "Limite de destinatários atingido.");
+    }
+    const id = randomUUID();
+    this.db.prepare("INSERT INTO recipients VALUES (?, ?, ?, ?)").run(id, name, phone, Date.now());
+    this.event(null, actor, "recipient_added");
+    return { id, name, phone };
+  }
+
+  migrateNotificationRecipients(defaultPhone) {
     return this.transaction(() => {
-      const recipient = this.db.prepare("SELECT id, name, phone FROM recipients WHERE id = ?").get(id);
-      if (!recipient) throw new ApiError(404, "Destinatário não encontrado.");
-      if (recipient.phone === senderNumber) throw new ApiError(400, "Escolha um destinatário diferente do WhatsApp remetente.");
-      if (recipient.phone === this.notificationRecipient(defaultPhone)?.phone) return recipient;
-      if (this.db.prepare("SELECT 1 FROM messages WHERE status = 'sending' LIMIT 1").get()) {
-        throw new ApiError(409, "Aguarde o envio em andamento antes de trocar o destinatário.");
+      const migration = this.db.prepare("INSERT OR IGNORE INTO metadata VALUES ('notification_recipients_migrated', '1')").run();
+      if (!migration.changes) return;
+      const previous = this.db.prepare(`SELECT phone FROM recipients
+        WHERE id = (SELECT value FROM metadata WHERE name = 'notification_recipient')`).get();
+      const phone = previous?.phone ?? defaultPhone;
+      if (phone) {
+        this.db.prepare("INSERT OR IGNORE INTO recipients VALUES (?, '', ?, ?)").run(randomUUID(), phone, Date.now());
+        this.db.prepare("INSERT OR IGNORE INTO notification_recipients VALUES (?)").run(phone);
       }
-      this.db.prepare(`INSERT INTO metadata VALUES ('notification_recipient', ?)
-        ON CONFLICT DO UPDATE SET value = excluded.value`).run(id);
-      this.db.prepare(`UPDATE messages SET status = 'cancelled', detail = 'destino_alterado', content = NULL, updated_at = ?
-        WHERE status = 'queued' AND recipient_id != ?`).run(Date.now(), id);
-      this.db.prepare("UPDATE activity_buffer SET content = NULL WHERE content IS NOT NULL AND destination != ?").run(recipient.phone);
-      this.event(null, actor, "notification_recipient_changed", id);
+      this.db.exec("INSERT OR IGNORE INTO activity_events SELECT request_key FROM activity_buffer");
+    });
+  }
+
+  notificationRecipients() {
+    return this.db.prepare(`SELECT r.id, r.name, r.phone FROM notification_recipients n
+      JOIN recipients r ON r.phone = n.phone ORDER BY r.created_at, r.phone`).all();
+  }
+
+  isNotificationRecipient(phone) {
+    return Boolean(this.db.prepare("SELECT 1 FROM notification_recipients WHERE phone = ?").get(phone));
+  }
+
+  enableNotificationRecipient(phone, actor, senderNumber) {
+    if (phone === senderNumber) throw new ApiError(400, "Informe um telefone diferente do WhatsApp remetente.");
+    return this.transaction(() => {
+      const recipient = this.recipient(phone) ?? this.insertRecipient("", phone, actor);
+      if (this.db.prepare("INSERT OR IGNORE INTO notification_recipients VALUES (?)").run(phone).changes) {
+        this.event(null, actor, "notification_recipient_enabled", recipient.id);
+      }
       return recipient;
     });
   }
 
-  stageActivity(requestKey, text, destination) {
-    this.db.prepare("INSERT INTO activity_buffer VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING")
-      .run(requestKey, destination, this.seal(text, "activity:" + requestKey), Date.now());
+  disableNotificationRecipient(phone, actor) {
+    this.transaction(() => {
+      const recipient = this.recipient(phone);
+      if (!recipient || !this.isNotificationRecipient(phone)) return;
+      if (this.db.prepare("SELECT 1 FROM messages WHERE recipient_id = ? AND status = 'sending' LIMIT 1").get(recipient.id)) {
+        throw new ApiError(409, "Aguarde o envio em andamento antes de remover este número.");
+      }
+      this.db.prepare("DELETE FROM notification_recipients WHERE phone = ?").run(phone);
+      this.db.prepare(`UPDATE messages SET status = 'cancelled', detail = 'destino_alterado', content = NULL, updated_at = ?
+        WHERE status = 'queued' AND recipient_id = ?`).run(Date.now(), recipient.id);
+      this.db.prepare("UPDATE activity_buffer SET content = NULL WHERE content IS NOT NULL AND destination = ?").run(phone);
+      this.event(null, actor, "notification_recipient_disabled", recipient.id);
+    });
   }
 
-  flushActivities(connectionId, senderNumber, recipientNumber) {
-    const pending = this.db.prepare("SELECT request_key, content FROM activity_buffer WHERE destination = ? AND content IS NOT NULL ORDER BY created_at LIMIT 10").all(recipientNumber);
+  stageActivity(eventId, deliveries) {
+    return this.transaction(() => {
+      if (!this.db.prepare("INSERT OR IGNORE INTO activity_events VALUES (?)").run(eventId).changes) return false;
+      const insert = this.db.prepare("INSERT INTO activity_buffer VALUES (?, ?, ?, ?)");
+      const now = Date.now();
+      for (const { phone, text } of deliveries) {
+        const key = randomUUID();
+        insert.run(key, phone, this.seal(text, "activity:" + key), now);
+      }
+      return true;
+    });
+  }
+
+  flushActivities(connectionId, senderNumber) {
+    const pending = this.db.prepare(`SELECT a.request_key, a.content, r.id AS recipient_id FROM activity_buffer a
+      JOIN notification_recipients n ON n.phone = a.destination JOIN recipients r ON r.phone = n.phone
+      WHERE a.content IS NOT NULL ORDER BY a.created_at, a.rowid LIMIT 10`).all();
     for (const row of pending) {
-      this.queueActivity({ requestKey: row.request_key, connectionId, senderNumber, recipientNumber, text: this.unseal(row.content, "activity:" + row.request_key) });
+      this.queue({ requestKey: row.request_key, connectionId, recipientId: row.recipient_id, senderNumber,
+        actor: activityActor, text: this.unseal(row.content, "activity:" + row.request_key) });
       this.db.prepare("UPDATE activity_buffer SET content = NULL WHERE request_key = ?").run(row.request_key);
     }
   }
 
-  queueActivity({ connectionId, text, requestKey, senderNumber, recipientNumber }) {
-    if (!recipientNumber) throw new ApiError(409, "Configure o destinatário dos avisos.");
-    const previous = this.db.prepare("SELECT id, status FROM messages WHERE request_key = ? AND actor = ?").get(requestKey, activityActor);
-    if (previous) return { ...previous, duplicate: true };
-    const recipient = this.db.prepare("SELECT id FROM recipients WHERE phone = ?").get(recipientNumber)
-      || this.addRecipient("Avisos do Solar Opará", recipientNumber, activityActor);
-    return this.queue({ connectionId, recipientId: recipient.id, text, requestKey, actor: activityActor, senderNumber, recipientNumber });
-  }
-
-  queue({ connectionId, recipientId, text, requestKey, actor, senderNumber, recipientNumber, now = Date.now() }) {
-    if (!senderNumber || !recipientNumber) throw new ApiError(409, "Aguardando autorização do remetente e do destinatário.");
+  queue({ connectionId, recipientId, text, requestKey, actor, senderNumber, now = Date.now() }) {
+    if (!senderNumber) throw new ApiError(409, "Aguardando autorização do remetente.");
     const fingerprint = createHmac("sha256", this.key).update(text).digest("hex");
     return this.transaction(() => {
       const previous = this.db.prepare(`SELECT id, status, connection_id, recipient_id, fingerprint, actor FROM messages WHERE request_key = ?
         UNION ALL SELECT m.id, m.status, m.connection_id, m.recipient_id, m.fingerprint, d.actor
         FROM duplicate_requests d JOIN messages m ON m.id = d.message_id WHERE d.request_key = ?`).get(requestKey, requestKey);
       if (previous) {
-        if (previous.connection_id !== connectionId || previous.recipient_id !== recipientId ||
+        if ((actor !== activityActor && previous.connection_id !== connectionId) || previous.recipient_id !== recipientId ||
           previous.fingerprint !== fingerprint || previous.actor !== actor) throw new ApiError(409, "Chave de envio já usada.");
         return { id: previous.id, status: previous.status, duplicate: true };
       }
@@ -234,7 +271,7 @@ export class Store {
       if (!connection.enabled || connection.phone !== senderNumber) throw new ApiError(409, "Vincule o WhatsApp remetente autorizado.");
       const recipient = this.db.prepare("SELECT phone FROM recipients WHERE id = ?").get(recipientId);
       if (!recipient) throw new ApiError(404, "Destinatário não encontrado.");
-      if (recipient.phone !== recipientNumber) throw new ApiError(403, "Selecione o contato configurado como destinatário dos avisos.");
+      if (!this.isNotificationRecipient(recipient.phone)) throw new ApiError(403, "Escolha um número cadastrado na lista de transmissão.");
       const recent = actor === activityActor ? null : this.db.prepare(`SELECT id, status FROM messages WHERE connection_id = ? AND recipient_id = ?
         AND fingerprint = ? AND created_at > ? AND status NOT IN ('failed', 'cancelled') ORDER BY created_at DESC LIMIT 1`)
         .get(connectionId, recipientId, fingerprint, now - 5 * minute);
@@ -300,7 +337,8 @@ export class Store {
   summary() {
     return {
       recipients: this.db.prepare("SELECT id, name, phone FROM recipients ORDER BY name LIMIT 500").all(),
-      messages: this.db.prepare(`SELECT m.id, m.status, m.detail, m.created_at, c.label AS connection, r.name AS recipient
+      messages: this.db.prepare(`SELECT m.id, m.status, m.detail, m.created_at, c.label AS connection,
+        COALESCE(NULLIF(r.name, ''), '+' || r.phone) AS recipient
         FROM messages m JOIN connections c ON c.id = m.connection_id JOIN recipients r ON r.id = m.recipient_id
         ORDER BY m.created_at DESC LIMIT 50`).all(),
       events: this.db.prepare(`SELECT e.id, e.kind, e.detail, e.created_at, c.label AS connection

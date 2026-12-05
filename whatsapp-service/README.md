@@ -20,15 +20,17 @@ Baileys 7 e Node.js 24, com uma réplica e volume em `/data`.
   O serviço aceita uma sessão ativa. Instalações anteriores usam `WA_TEST_NUMBER`
   como remetente quando `WA_SENDER_NUMBER` está ausente.
 - `WA_SENDER_LABEL`, nome opcional da conexão que o serviço cadastra na central.
-- `WA_NOTIFY_TARGET`, destinatário inicial dos avisos, com DDI e DDD. O contato
-  escolhido pelo administrador no painel tem prioridade e persiste no volume.
+- `WA_NOTIFY_TARGET`, destinatário usado para iniciar a lista, com DDI e DDD.
+  Uma seleção anterior no painel tem prioridade na migração. A lista persiste
+  no volume e pode ser alterada por administradores.
 
 Em **WhatsApp**, crie uma conexão, clique em **Gerar QR Code** e, no aparelho
 autorizado, abra **Aparelhos conectados** e escolha **Conectar um aparelho**.
-Em **Quem recebe os avisos**, selecione um contato autorizado ou cadastre um
-novo, depois clique em **Salvar destinatário**. Trocar o contato cancela os
-envios que ainda estejam na fila do destinatário anterior. Em **Envio de teste**,
-use **Adicionar à fila** e confira a chegada no aparelho. Para testar
+Em **Lista de transmissão**, adicione o número com DDI e DDD de cada contato
+autorizado. A inclusão é única por telefone e o contato recebe a mensagem no
+WhatsApp. A remoção cancela os envios pendentes para aquele número. Em **Envio
+de teste**, escolha um integrante da lista, use **Adicionar à fila** e confira a
+chegada no aparelho. Para testar
 persistência, reinicie apenas o serviço de WhatsApp na
 Railway e aguarde a reconexão automática. Códigos expiram e são renovados durante
 a janela de vinculação. Ao desconectar sem acesso ao WhatsApp, remova também o
@@ -59,12 +61,12 @@ A migração `whatsapp_activity_outbox` registra contratos novos, pagamentos
 confirmados e aprovações de solicitações de evento. Ela começa a capturar
 eventos quando o hash SHA-256 da chave do despachante é instalado em
 `solar_wa_activity.config`. O serviço usa a mesma chave aleatória em
-`WA_NOTIFY_TOKEN`. O serviço entrega os avisos pelo remetente verificado para
-o contato selecionado. Use números distintos para receber notificações de
-novas mensagens no app do WhatsApp.
+`WA_NOTIFY_TOKEN`. O serviço recebe os avisos do painel e prepara um envio
+individual do remetente verificado para cada número na lista de transmissão.
 
-Os eventos esperam no Supabase enquanto a central está desconectada. Ao
-transferir cada aviso para a fila local, o serviço usa o ID do evento como
-chave de idempotência e elimina o conteúdo do evento no Supabase. Confira
+Os eventos esperam no Supabase enquanto o serviço está indisponível. Cada ID
+de evento é registrado uma vez no volume junto com os envios para a lista no
+momento da transferência. O Supabase descarta o conteúdo após a confirmação.
+O serviço aguarda a conexão do remetente antes de liberar a fila. Confira
 aceite e entrega no histórico da central. O modelo de mensagem fica em
 `notifications.js`.

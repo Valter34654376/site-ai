@@ -58,14 +58,16 @@ test("keeps automatic WhatsApp activity for the configured destination while the
     const other = "5500991234568";
     const connection = store.addConnection("Teste local", "admin");
     const id = randomUUID();
-    store.stageActivity(id, "Teste local de aviso", destination);
-    store.stageActivity(id, "Teste local de aviso", destination);
+    store.migrateNotificationRecipients(destination);
+    const deliveries = [{ phone: destination, text: "Teste local de aviso" }];
+    store.stageActivity(id, deliveries);
+    store.stageActivity(id, deliveries);
     store.updateConnection(connection.id, "connected", true, other);
-    store.flushActivities(connection.id, other, other);
+    assert.throws(() => store.flushActivities(connection.id, destination), /Vincule/);
     assert.equal(store.summary().messages.length, 0);
     store.updateConnection(connection.id, "connected", true, destination);
-    store.flushActivities(connection.id, destination, destination);
-    store.flushActivities(connection.id, destination, destination);
+    store.flushActivities(connection.id, destination);
+    store.flushActivities(connection.id, destination);
     assert.equal(store.summary().messages.length, 1);
     assert.equal(store.summary().recipients[0].phone, destination);
   } finally {

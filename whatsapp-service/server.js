@@ -23,7 +23,8 @@ const senderNumber = sender ? phoneNumber(sender) : null;
 const defaultRecipient = env.WA_NOTIFY_TARGET ? phoneNumber(env.WA_NOTIFY_TARGET) : senderNumber;
 mkdirSync(dataPath, { recursive: true, mode: 0o700 });
 const store = new Store(join(dataPath, "whatsapp.sqlite"), env.WA_STORAGE_KEY);
-const connections = new Connections(store, senderNumber, defaultRecipient);
+store.migrateNotificationRecipients(defaultRecipient);
+const connections = new Connections(store, senderNumber);
 const phoneAlerts = new PhoneAlerts(store, {
   owner: env.WA_PUSH_OWNER, publicKey: env.WA_PUSH_PUBLIC_KEY, privateKey: env.WA_PUSH_PRIVATE_KEY, origin: panelOrigin,
 });
@@ -112,7 +113,6 @@ function enqueue(body, actor) {
     text: cleanText(body.text, 500),
     actor,
     senderNumber,
-    recipientNumber: store.notificationRecipient(defaultRecipient)?.phone,
   });
 }
 
@@ -121,10 +121,11 @@ const actions = new Map([
   ["/api/whatsapp/connect", (body, actor) => connections.start(identifier(body.id), actor)],
   ["/api/whatsapp/disconnect", (body, actor) => connections.disconnect(identifier(body.id), actor)],
   ["/api/whatsapp/recipients", (body, actor) => store.addRecipient(cleanText(body.name, 80), phoneNumber(body.phone), actor)],
-  ["/api/whatsapp/notification-recipient", (body, actor) => {
+  ["/api/whatsapp/notification-recipients", (body, actor) => {
     if (body.authorized !== true) throw new ApiError(400, "Confirme a autorização do contato para receber os avisos.");
-    return store.setNotificationRecipient(identifier(body.recipientId), actor, defaultRecipient, senderNumber);
+    return store.enableNotificationRecipient(phoneNumber(body.phone), actor, senderNumber);
   }],
+  ["/api/whatsapp/remove-notification-recipient", (body, actor) => store.disableNotificationRecipient(phoneNumber(body.phone), actor)],
   ["/api/whatsapp/messages", enqueue],
   ["/api/whatsapp/push-subscribe", (body, actor) => phoneAlerts.subscribe(actor, body)],
   ["/api/whatsapp/push-unsubscribe", (body, actor) => phoneAlerts.unsubscribe(actor, body.endpoint)],
@@ -185,7 +186,7 @@ if (senderLabel && senderNumber) {
 connections.restore();
 const stopPhoneAlerts = phoneAlerts.start();
 const stopActivityNotifications = startActivityNotifications({
-  store, phoneAlerts, supabase, publishableKey, senderNumber, defaultRecipient, token: env.WA_NOTIFY_TOKEN,
+  store, phoneAlerts, supabase, publishableKey, senderNumber, token: env.WA_NOTIFY_TOKEN,
 });
 server.listen(Number(env.PORT || 8080), "::", () => console.log("Central de WhatsApp pronta."));
 function shutdown() {

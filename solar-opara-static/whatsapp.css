@@ -10,7 +10,7 @@
 .wa-page form input, .wa-page form select, .wa-page form textarea { margin-top: 4px; width: 100%; }
 .wa-page .wa-create { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
 .wa-page [data-wa-empty] { margin: 16px 0 0; }
-.wa-connection-list, .wa-entries { margin: 0; padding: 0; list-style: none; }
+.wa-connection-list, .wa-entries, .wa-recipient-list { margin: 0; padding: 0; list-style: none; }
 .wa-connection { margin-top: 14px; border: 1px solid var(--panel-border); border-radius: 14px; padding: 14px; }
 .wa-connection-head, .wa-actions, .wa-entries li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 12px; align-items: center; }
 .wa-connection-head div, .wa-entries li div { display: grid; gap: 3px; overflow-wrap: anywhere; }
@@ -24,9 +24,10 @@
 .wa-badge:is([data-state="reconnecting"], [data-state="pairing"], [data-state="verifying"], [data-state="unknown"], [data-state="queued"]) { background: #fbefd7; color: #664416; }
 .wa-badge:is([data-state="failed"], [data-state="error"]) { background: #fae8e7; color: #822d29; }
 .wa-entries li { border-top: 1px solid var(--panel-border); padding: 10px 0; }
-.wa-add-recipient { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--panel-border); }
-.wa-add-recipient summary { cursor: pointer; font-size: .86rem; font-weight: 650; }
-.wa-add-recipient form { margin-top: 12px; }
+.wa-recipient-list, .wa-page .wa-list-empty { margin-top: 14px; }
+.wa-recipient-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--panel-border); }
+.wa-recipient-list li span { overflow-wrap: anywhere; }
+.wa-recipient-list button { flex-shrink: 0; }
 .wa-page button:disabled { opacity: .5; cursor: default; }
 .wa-history p { margin: 0; }
 .wa-send-hint { margin: 0 0 12px; font-size: .85rem; }

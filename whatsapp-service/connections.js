@@ -93,10 +93,9 @@ function authentication(store, id, active) {
 }
 
 export class Connections {
-  constructor(store, senderNumber, defaultRecipient) {
+  constructor(store, senderNumber) {
     this.store = store;
     this.senderNumber = senderNumber;
-    this.defaultRecipient = defaultRecipient;
     this.running = new Map();
     this.closing = new Set();
     this.sending = false;
@@ -126,8 +125,9 @@ export class Connections {
       const { qr, expires } = this.running.get(row.id) || {};
       return { ...row, qr: expires > Date.now() ? qr : null, qr_expires_at: expires > Date.now() && qr ? expires : null };
     });
-    return { ...this.store.summary(), connections, senderNumber: this.senderNumber,
-      recipientNumber: this.store.notificationRecipient(this.defaultRecipient)?.phone ?? null };
+    const notificationRecipients = this.store.notificationRecipients();
+    return { ...this.store.summary(), connections, senderNumber: this.senderNumber, notificationRecipients,
+      recipientNumber: notificationRecipients[0]?.phone ?? null };
   }
 
   start(id, actor) {
@@ -318,7 +318,7 @@ export class Connections {
     this.sending = true;
     try {
       const runtime = this.running.get(item.connection_id);
-      const authorized = () => item.phone === this.store.notificationRecipient(this.defaultRecipient)?.phone;
+      const authorized = () => this.store.isNotificationRecipient(item.phone);
       if (!runtime?.ready || !runtime.destination || runtime.phone !== this.senderNumber || !authorized()) {
         this.store.finish(item, "failed", "destino_nao_autorizado");
         return;

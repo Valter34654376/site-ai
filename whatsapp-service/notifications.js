@@ -29,7 +29,7 @@ export function activityMessage(kind, payload, recipientName = "Valter") {
     ...fields.filter(([, value]) => value).map(([label, value]) => `${label} · ${value}`)].join("\n");
 }
 
-export function startActivityNotifications({ store, phoneAlerts, supabase, publishableKey, senderNumber, defaultRecipient, token }) {
+export function startActivityNotifications({ store, phoneAlerts, supabase, publishableKey, senderNumber, token }) {
   if (!token) return () => {};
   if (!/^[a-f0-9]{64}$/.test(token) || !senderNumber) {
     console.warn("Avisos automáticos do WhatsApp aguardam configuração do remetente autorizado.");
@@ -65,13 +65,16 @@ export function startActivityNotifications({ store, phoneAlerts, supabase, publi
     try {
       try {
         const events = await dispatch();
-        const recipient = store.notificationRecipient(defaultRecipient);
+        const recipients = store.notificationRecipients();
         for (const event of events) {
           if (stopped) break;
           if (!eventKey.test(event.id)) throw new Error("Chave de evento inválida.");
-          if (recipient) store.stageActivity(event.id, activityMessage(event.kind, event.payload, recipient.name || ""), recipient.phone);
+          const deliveries = recipients.map(({ phone, name }) => ({ phone, text: activityMessage(event.kind, event.payload, name) }));
+          if (store.stageActivity(event.id, deliveries)) {
+            console.info(`WhatsApp: aviso ${event.kind} recebido pela central; ${deliveries.length} destinatário(s).`);
+          }
           phoneAlerts.enqueue(event.id, event.kind);
-          if (recipient) ack.push(event.id);
+          ack.push(event.id);
         }
       } finally {
         if (ack.length) await dispatch(ack);
@@ -81,9 +84,8 @@ export function startActivityNotifications({ store, phoneAlerts, supabase, publi
       unavailable = true;
     }
     try {
-      const recipient = store.notificationRecipient(defaultRecipient);
       const connection = !stopped && store.connections().find(row => row.enabled && row.phone === senderNumber && row.status === "connected");
-      if (connection && recipient) store.flushActivities(connection.id, senderNumber, recipient.phone);
+      if (connection) store.flushActivities(connection.id, senderNumber);
     } catch (error) {
       if (!(error instanceof ApiError && [409, 429].includes(error.status))) console.warn("WhatsApp: transferência de avisos pendente.");
     } finally {

@@ -21,22 +21,29 @@ test("builds a consistent personalized message from each kind of event", () => {
   assert.ok(!booking.includes("Valor ·"));
 });
 
-test("retries the same activity id once while preserving two real events with equal content", () => {
+test("fans out each activity to its original recipients exactly once, even when upstream retries", () => {
   const store = new Store(":memory:", randomBytes(32).toString("hex"));
   try {
-    const authorized = "5500991234567";
-    const initial = store.addConnection("Teste local", "admin").id;
-    store.updateConnection(initial, "connected", true, authorized);
-    const activity = { connectionId: initial, requestKey: randomUUID(), text: "Aviso local de pagamento",
-      senderNumber: authorized, recipientNumber: authorized };
-    const first = store.queueActivity(activity);
-    assert.equal(store.queueActivity(activity).id, first.id);
-    assert.notEqual(store.queueActivity({ ...activity, requestKey: randomUUID() }).id, first.id);
-    const changed = store.addConnection("Outra conexão", "admin").id;
-    assert.equal(store.queueActivity({ ...activity, connectionId: changed }).id, first.id);
-    assert.throws(() => store.queueActivity({ ...activity, requestKey: randomUUID(), connectionId: changed }), /Vincule/);
-    assert.equal(store.summary().messages.length, 2);
-    assert.equal(store.summary().recipients[0].phone, authorized);
+    const sender = "550037400000";
+    const phones = ["5500991234567", "5500991234568"];
+    const third = "5500991234569";
+    store.migrateNotificationRecipients(phones[0]);
+    store.enableNotificationRecipient(phones[1], "admin", sender);
+    const connection = store.addConnection("Teste local", "admin").id;
+    store.updateConnection(connection, "connected", true, sender);
+    const id = randomUUID();
+    const deliveries = phones.map(phone => ({ phone, text: "Aviso local de pagamento" }));
+    assert.equal(store.stageActivity(id, deliveries), true);
+    store.enableNotificationRecipient(third, "admin", sender);
+    assert.equal(store.stageActivity(id, [...deliveries, { phone: third, text: deliveries[0].text }]), false);
+    store.flushActivities(connection, sender);
+    store.flushActivities(connection, sender);
+    const messages = store.summary().messages;
+    assert.equal(messages.length, 2);
+    assert.deepEqual(messages.map(item => item.recipient).sort(), phones.map(phone => "+" + phone).sort());
+    assert.equal(store.stageActivity(randomUUID(), deliveries), true);
+    store.flushActivities(connection, sender);
+    assert.equal(store.summary().messages.length, 4);
   } finally {
     store.db.close();
   }
