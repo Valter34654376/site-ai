@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Connections, messageAcknowledgment, registeredAddress, verifiedSelfDestination } from "./connections.js";
+import { activityActor } from "./store.js";
 
 const approved = "5500991234567";
 const requested = approved + "@s.whatsapp.net";
@@ -88,6 +89,14 @@ test("sends through the verified sender to the registered address of the selecte
   connections.running.set("shop", { ready: true, phone: senderNumber, destination: senderAddress, socket });
   await connections.deliverNext();
   assert.deepEqual(calls, [{ address: canonical, content: { text: "Aviso local" } }, { status: "accepted", detail: null }]);
+  calls.length = 0;
+  item.actor = activityActor;
+  await connections.deliverNext();
+  assert.equal(calls[0].address, canonical);
+  assert.equal(calls[0].content.caption, "Aviso local");
+  assert.equal(calls[0].content.mimetype, "image/jpeg");
+  assert.equal(calls[0].content.image.readUInt16BE(0), 0xffd8);
+  assert.equal(calls[1].status, "accepted");
   calls.length = 0;
   item.phone = "5500990000000";
   await connections.deliverNext();

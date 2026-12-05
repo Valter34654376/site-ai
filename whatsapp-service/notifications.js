@@ -5,28 +5,40 @@ const localDay = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone
 const calendarDay = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: "UTC" });
 const eventKey = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 
-const display = value => String(value ?? "").replace(/[\x00-\x1F\x7F*_~`]/g, " ").trim().slice(0, 84);
+const display = (value, limit = 84) => String(value ?? "").replace(/[\x00-\x1F\x7F*_~`]/g, " ").replace(/\s+/g, " ").trim().slice(0, limit);
 const day = (value, dateOnly = true) => {
   if (!value) return null;
   const date = new Date(dateOnly ? `${value}T00:00:00Z` : value);
   return Number.isNaN(date.getTime()) ? null : (dateOnly ? calendarDay : localDay).format(date);
 };
 
-export function activityMessage(kind, payload, recipientName = "Valter") {
-  const titles = { contract_created: "Novo contrato", payment_confirmed: "Pagamento confirmado", booking_approved: "Solicitação de evento aprovada" };
-  if (!Object.hasOwn(titles, kind) || !payload || typeof payload !== "object") throw new Error("Evento de WhatsApp inválido.");
+const activityTypes = {
+  contract_created: { title: "Novo contrato", icon: "📄", intro: "Um contrato foi registrado no painel." },
+  payment_confirmed: { title: "Pagamento confirmado", icon: "✅", intro: "Um recebimento foi confirmado no painel." },
+  booking_approved: { title: "Solicitação de evento aprovada", icon: "📅", intro: "A reserva foi aprovada no painel." },
+  contract_cancelled: { title: "Contrato cancelado", icon: "⚠️", intro: "Um contrato teve a situação alterada para cancelado.", reason: true },
+  booking_cancelled: { title: "Reserva cancelada", icon: "⚠️", intro: "Uma reserva aprovada foi cancelada.", reason: true },
+  booking_rejected: { title: "Solicitação de evento recusada", icon: "⚠️", intro: "Uma solicitação de evento foi recusada.", reason: true },
+  payment_reversed: { title: "Pagamento estornado", icon: "↩️", intro: "Um recebimento foi estornado.", reason: true },
+};
+
+export function activityMessage(kind, payload, recipientName = "") {
+  const type = Object.hasOwn(activityTypes, kind) ? activityTypes[kind] : null;
+  if (!type || !payload || typeof payload !== "object") throw new Error("Evento de WhatsApp inválido.");
   const amount = payload.amount != null ? Number(payload.amount) : NaN;
   const fields = [
     ["Cliente", display(payload.client)],
     ["Evento", display(payload.event)],
     ["Data do evento", day(payload.event_date)],
-    ["Valor", Number.isFinite(amount) ? currency.format(amount) : null],
+    [kind === "payment_reversed" ? "Valor estornado" : "Valor", Number.isFinite(amount) ? currency.format(amount) : null],
     ["Forma de pagamento", display(payload.method)],
     ["Recebido em", day(payload.paid_at, false)],
+    ["Motivo", type.reason ? display(payload.reason, 300) || "Não informado no registro." : null],
   ];
   const name = display(recipientName);
-  return ["*Solar Opará | Aviso do painel*", name ? `Olá, ${name}!` : "Olá!", "", `*${titles[kind]}*`,
-    ...fields.filter(([, value]) => value).map(([label, value]) => `${label} · ${value}`)].join("\n");
+  const greeting = name ? `Olá, ${name}! ${type.intro}` : type.intro;
+  return ["☀️ *Solar Opará Eventos*", `${type.icon} *${type.title}*`, "", greeting, "",
+    ...fields.filter(([, value]) => value).map(([label, value]) => `*${label}* · ${value}`)].join("\n").trimEnd();
 }
 
 export function startActivityNotifications({ store, phoneAlerts, supabase, publishableKey, senderNumber, token }) {

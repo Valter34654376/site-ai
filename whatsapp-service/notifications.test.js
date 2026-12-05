@@ -6,19 +6,30 @@ import { Store } from "./store.js";
 
 test("builds a consistent personalized message from each kind of event", () => {
   const input = { client: "Cliente local\n*teste*", event: "Casamento", event_date: "2026-12-10", amount: 250.50 };
-  const contract = activityMessage("contract_created", input);
+  const contract = activityMessage("contract_created", input, "Valter");
   const payment = activityMessage("payment_confirmed", { ...input, paid_at: "2026-12-05T02:59:00Z", method: "Pix" });
   const booking = activityMessage("booking_approved", { ...input, amount: null });
   for (const message of [contract, payment, booking]) {
-    assert.match(message, /^\*Solar Opará \| Aviso do painel\*\nOlá, Valter!/);
-    assert.match(message, /Data do evento · 10\/12\/2026/);
+    assert.match(message, /^☀️ \*Solar Opará Eventos\*\n/);
+    assert.match(message, /\*Data do evento\* · 10\/12\/2026/);
     assert.ok(!message.includes("*teste*"));
   }
   assert.match(contract, /Novo contrato/);
-  assert.match(payment, /Recebido em · 04\/12\/2026/);
-  assert.match(payment, /Valor · R\$\s250,50/);
+  assert.match(contract, /Olá, Valter!/);
+  assert.match(payment, /\*Recebido em\* · 04\/12\/2026/);
+  assert.match(payment, /\*Valor\* · R\$\s250,50/);
   assert.match(booking, /Solicitação de evento aprovada/);
-  assert.ok(!booking.includes("Valor ·"));
+  assert.ok(!booking.includes("*Valor*"));
+});
+
+test("includes the recorded reason for all cancellation and reversal notices", () => {
+  const payload = { reason: "Mudança de data\nsolicitada pelo cliente", event: "Celebração" };
+  for (const kind of ["contract_cancelled", "booking_cancelled", "booking_rejected", "payment_reversed"]) {
+    const message = activityMessage(kind, payload);
+    assert.match(message, /\*Motivo\* · Mudança de data solicitada pelo cliente/);
+    assert.ok(!message.includes("Olá, Valter"));
+  }
+  assert.match(activityMessage("payment_reversed", {}), /Não informado no registro/);
 });
 
 test("fans out each activity to its original recipients exactly once, even when upstream retries", () => {

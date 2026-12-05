@@ -9,6 +9,10 @@ const titles = {
   contract_created: "Novo contrato registrado.",
   payment_confirmed: "Pagamento confirmado.",
   booking_approved: "Solicitação de evento aprovada.",
+  contract_cancelled: "Contrato cancelado. Consulte o motivo no WhatsApp ou no painel.",
+  booking_cancelled: "Reserva cancelada. Consulte o motivo no WhatsApp ou no painel.",
+  booking_rejected: "Solicitação de evento recusada. Consulte o motivo no WhatsApp ou no painel.",
+  payment_reversed: "Pagamento estornado. Consulte o motivo no WhatsApp ou no painel.",
 };
 
 function endpointKey(value) {

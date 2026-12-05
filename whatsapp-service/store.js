@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID }
 import { DatabaseSync } from "node:sqlite";
 
 const minute = 60_000;
-const activityActor = "solar_activity";
+export const activityActor = "solar_activity";
 
 export class ApiError extends Error {
   constructor(status, message) {

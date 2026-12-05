@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
 import makeWASocket, { Browsers, BufferJSON, DisconnectReason, generateMessageIDV2, initAuthCreds, jidDecode, proto } from "baileys";
 import pino from "pino";
 import QRCode from "qrcode";
-import { ApiError } from "./store.js";
+import { ApiError, activityActor } from "./store.js";
 
 const logger = pino({ level: "silent" });
+const activityLogo = readFileSync(new URL("./solar-opara-logo.jpg", import.meta.url));
 const terminal = new Set([
   DisconnectReason.loggedOut, DisconnectReason.badSession, DisconnectReason.connectionReplaced,
   DisconnectReason.multideviceMismatch, DisconnectReason.forbidden,
@@ -342,10 +344,11 @@ export class Connections {
         return;
       }
       const text = this.store.unseal(item.content, item.id);
+      const content = item.actor === activityActor ? { image: activityLogo, caption: text, mimetype: "image/jpeg" } : { text };
       const providerId = generateMessageIDV2(socket.user?.id);
       this.store.registerProviderId(item.id, providerId);
       const reply = socket.waitForMessage(providerId, 65_000).catch(() => null);
-      const submitted = await timeout(socket.sendMessage(destination, { text }, { messageId: providerId }), 55_000)
+      const submitted = await timeout(socket.sendMessage(destination, content, { messageId: providerId }), 55_000)
         .then(message => message?.key?.id === providerId, () => false);
       const confirmation = messageAcknowledgment(await reply, providerId);
       const status = confirmation?.status ?? "unknown";

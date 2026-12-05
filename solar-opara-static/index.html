@@ -37,7 +37,7 @@ table{width:100%;max-width:100%;border-collapse:separate;border-spacing:0;backgr
 th,td{padding:12px 14px;border-bottom:1px solid #eee9e0;text-align:left;font-size:13px;vertical-align:middle;line-height:1.4}th{background:#fbf8f2;color:#716d64;font-size:10px;text-transform:uppercase;letter-spacing:.75px;font-weight:800;white-space:nowrap;position:sticky;top:0;z-index:1}tbody tr:hover td{background:#fffcf6}tr:last-child td{border-bottom:0}
 label{display:block;font-size:12px;font-weight:700;margin-bottom:8px;color:#53504a;min-width:0}input,select,textarea{width:100%;min-width:0;padding:11px 12px;border:1px solid #d9d3c9;border-radius:10px;margin-top:5px;background:#fff;outline:none;transition:.18s;color:#24231f}input:focus,select:focus,textarea:focus{border-color:#cf9a47;box-shadow:0 0 0 3px rgba(207,154,71,.12)}
 textarea{min-height:92px;resize:vertical}.form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px 18px;align-items:start}.full{grid-column:1/-1;min-width:0}
-label[data-balance-due][hidden]{display:none}
+label[data-balance-due][hidden],label[data-cancellation-status][hidden]{display:none}
 .badge{display:inline-block;padding:5px 9px;border-radius:999px;background:var(--warn);font-size:10px;font-weight:800;letter-spacing:.3px}.paid{background:var(--ok);color:#276d3b}
 .muted{color:var(--muted);line-height:1.5}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0}
 .login-page{min-height:100vh;display:grid;grid-template-columns:1.05fr .95fr;background:#171715}
@@ -196,6 +196,29 @@ function shell(body) {
    </div>
  </aside><main class="main${pageClass}">${body}</main><dialog id="crudModal" aria-labelledby="crudModalTitle"></dialog></div>`;
 }
+function cancellationField(status, previous, label="Motivo do cancelamento"){
+ return `<label class="full" data-cancellation-status="${esc(status)}" data-previous-status="${esc(previous)}" hidden>${esc(label)}<textarea name="cancellation_reason" rows="3" maxlength="300" disabled></textarea></label>`;
+}
+function bindCancellationField(form){
+ const field=form.querySelector("[data-cancellation-status]");
+ if(!field)return;
+ const status=form.elements.status,input=form.elements.cancellation_reason;
+ const sync=()=>{
+  const visible=status.value===field.dataset.cancellationStatus&&status.value!==field.dataset.previousStatus;
+  field.hidden=!visible;
+  input.disabled=!visible;
+  input.required=visible;
+ };
+ status.addEventListener("change",sync);
+ sync();
+}
+function cancellationPatch(formData,next,previous,cancelled){
+ if(!next||next===previous)return {};
+ if(next!==cancelled)return {cancellation_reason:null};
+ const reason=String(formData.get("cancellation_reason")||"").trim();
+ if(!reason||reason.length>300)throw Error("Informe o motivo em até 300 caracteres.");
+ return {cancellation_reason:reason};
+}
 function openCrudDialog({title,subtitle="",fieldsHtml,submitLabel="Salvar alterações",danger=false,onSubmit}){
  const dialog=$("#crudModal");
  if(!dialog||dialog.open)return;
@@ -209,6 +232,7 @@ function openCrudDialog({title,subtitle="",fieldsHtml,submitLabel="Salvar altera
  dialog.oncancel=null;
  dialog.showModal();
  const form=dialog.querySelector("#crudForm");
+ bindCancellationField(form);
  const errorBox=dialog.querySelector("#crudError");
  const submitBtn=form.querySelector('[type="submit"]');
  form.onsubmit=async e=>{
@@ -684,11 +708,24 @@ async function approveBooking(id){
 async function rejectBooking(id){
  const {data:req,error}=await sb.from("so_booking_requests").select("event_date,status").eq("id",id).single();
  if(error||!req)return toast("Solicitação não encontrada.");
- const {error:u}=await sb.from("so_booking_requests").update({status:"rejected",updated_at:new Date().toISOString()}).eq("id",id);
- if(u)return toast("Não foi possível atualizar a solicitação.");
- await audit("reject","booking_request",id,{date:req.event_date,previous:req.status});
- toast("Solicitação recusada/cancelada.");
- render();
+ if(!["new","approved"].includes(req.status))return toast("A solicitação mudou de situação. Atualize a página.");
+ const approved=req.status==="approved";
+ openCrudDialog({
+  title:approved?"Cancelar reserva":"Recusar solicitação",
+  subtitle:dateBR(req.event_date),
+  fieldsHtml:`<label class="full">${approved?"Motivo do cancelamento":"Motivo da recusa"}<textarea name="cancellation_reason" rows="3" maxlength="300" required></textarea></label>`,
+  submitLabel:approved?"Confirmar cancelamento":"Confirmar recusa",
+  danger:true,
+  onSubmit:async f=>{
+   const patch=cancellationPatch(f,"rejected",req.status,"rejected");
+   const {data,error}=await sb.from("so_booking_requests").update({status:"rejected",...patch,updated_at:new Date().toISOString()}).eq("id",id).eq("status",req.status).select("id");
+   if(error)throw error;
+   if(!data?.length)throw Error("A solicitação mudou de situação. Atualize a página.");
+   await audit("reject","booking_request",id,{date:req.event_date,previous:req.status,reason:patch.cancellation_reason}).catch(console.warn);
+   toast(approved?"Reserva cancelada.":"Solicitação recusada.");
+   await render();
+  }
+ });
 }
 async function prepareBookingContract(id){
  const {data:req,error}=await sb.from("so_booking_requests").select("*").eq("id",id).single();
@@ -768,6 +805,7 @@ function contractForm(data=null,dueDate="",installments=1,entry=null){
  <label>Forma de pagamento<select name=payment_terms>${paymentOptions}</select></label>
  <label>Parcelas do saldo<select name=installment_count>${Array.from({length:12},(_,i)=>i+1).map(n=>`<option value="${n}"${n===installments?" selected":""}>${n}x</option>`).join("")}</select></label>
  ${editing?`<label>Situação do contrato<select name=status>${[["active","Ativo"],["completed","Concluído"],["draft","Rascunho"],["cancelled","Cancelado"]].map(([val,lbl])=>`<option value="${val}"${(data?.status||"active")===val?" selected":""}>${lbl}</option>`).join("")}</select></label>`:""}
+ ${editing?cancellationField("cancelled",data.status||"active"):""}
  <p class="muted full">Pix parcelado = cobranças Pix mensais independentes (não é crédito bancário). Boleto bancário: registro e controle das parcelas; emissão de boleto exige integração com o banco.</p>
  <label class=full>Observações<textarea name=observations>${v(data?.observations)}</textarea></label>
  <div class="full row"><button type="submit" class="btn">${editing?"Salvar alterações":"Salvar contrato e gerar cobrança"}</button><button type="button" class="btn gray" id="cancelContractEdit">Cancelar</button></div>
@@ -776,6 +814,7 @@ function contractForm(data=null,dueDate="",installments=1,entry=null){
 
 function bindPaymentPlan(form){
  if(!form)return;
+ bindCancellationField(form);
  const method=form.elements.payment_terms,parts=form.elements.installment_count;
  const entry=form.elements.entry_amount,entryDate=form.elements.entry_due_date;
  const balanceDue=form.elements.due_date;
@@ -809,9 +848,11 @@ async function saveContractForm(form){
  submit.disabled=true;
  const f=new FormData(form);
  const {contract_id:contractId,due_date:dueDate,installment_count:installments,status:nextStatus,...contract}=Object.fromEntries(f);
+ delete contract.cancellation_reason;
  const requestId=!contractId&&window.__bookingContractRequestId;
  const existing=(window.__solarContracts||[]).find(x=>String(x.id)===String(contractId));
  try{
+  const statusPatch=cancellationPatch(f,nextStatus,existing?.status||"active","cancelled");
   let conflictQ=sb.from("so_contracts").select("id").eq("event_date",contract.event_date).eq("status","active");
   if(contractId)conflictQ=conflictQ.neq("id",contractId);
   const {data:conflict,error:conflictError}=await conflictQ;
@@ -843,7 +884,8 @@ async function saveContractForm(form){
      guarantee_text:contract.guarantee_text||null,
      payment_terms:contract.payment_terms||"PIX",
      observations:contract.observations||null,
-     status:nextStatus||existing?.status||"active"
+     status:nextStatus||existing?.status||"active",
+     ...statusPatch
     };
     await updateEntityWithAudit({client:sb,audit,table:"so_contracts",entity:"contract",id:contractId,values:directPatch,previous:existing?{event_name:existing.event_name,event_date:existing.event_date,rental_value:existing.rental_value,cleaning_fee:existing.cleaning_fee,additional_value:existing.additional_value,payment_terms:existing.payment_terms,status:existing.status}:null});
     toast("Dados do contrato atualizados (parcelas mantidas).");
@@ -854,7 +896,7 @@ async function saveContractForm(form){
   }
   result=rpcData;
   if(contractId&&nextStatus&&nextStatus!==(existing?.status||"active")){
-   const {data:stRows,error:stErr}=await sb.from("so_contracts").update({status:nextStatus}).eq("id",contractId).select("id");
+   const {data:stRows,error:stErr}=await sb.from("so_contracts").update({status:nextStatus,...statusPatch}).eq("id",contractId).select("id");
    if(stErr)throw stErr;
    if(!stRows?.length)throw new Error("Não foi possível atualizar a situação do contrato (verifique a permissão no banco).");
   }
@@ -863,7 +905,7 @@ async function saveContractForm(form){
    window.__bookingPrefill=null;
   }
   await audit(contractId?"update":"create","contract",result.contract_id,{
-   event:contract.event_name,total:result.total,method:result.method,installments:result.installment_count,entry:result.entry_amount,status:nextStatus||existing?.status||"active"
+   event:contract.event_name,total:result.total,method:result.method,installments:result.installment_count,entry:result.entry_amount,status:nextStatus||existing?.status||"active",reason:statusPatch.cancellation_reason||undefined
   }).catch(console.warn);
 
   if(requestId){
@@ -1303,6 +1345,7 @@ function bindPage(){
     <label>Valor adicional<input type="number" step="0.01" name="additional_value" value="${Number(c.additional_value||0).toFixed(2)}"></label>
     <label>Forma de pagamento<select name="payment_terms">${payOpts}</select></label>
     <label>Situação<select name="status">${stOpts}</select></label>
+    ${cancellationField("cancelled",c.status||"active")}
     <label class="full">Observações<textarea name="observations">${esc(c.observations||"")}</textarea></label>`,
    onSubmit:async f=>{
     const values={
@@ -1321,6 +1364,7 @@ function bindPage(){
      observations:String(f.get("observations")||"").trim()||null
     };
     if(!values.event_name||!values.event_date)throw Error("Informe evento e data.");
+    Object.assign(values,cancellationPatch(f,values.status,c.status||"active","cancelled"));
     await updateEntityWithAudit({client:sb,audit,table:"so_contracts",entity:"contract",id:c.id,values,previous:{event_name:c.event_name,event_date:c.event_date,status:c.status}});
     toast("Contrato atualizado.");
     await render();
@@ -1353,6 +1397,7 @@ function bindPage(){
     <label>Data desejada<input type="date" name="event_date" required value="${esc(req.event_date||"")}"></label>
     <label>Convidados<input type="number" min="1" max="5000" name="guest_count" value="${esc(req.guest_count??"")}"></label>
     <label>Status<select name="status">${statusOpts}</select></label>
+    ${cancellationField("rejected",req.status,req.status==="approved"?"Motivo do cancelamento":"Motivo da recusa")}
     <label class="full">Mensagem<textarea name="message" maxlength="2000">${esc(req.message||"")}</textarea></label>`,
    onSubmit:async f=>{
     const values={
@@ -1368,6 +1413,7 @@ function bindPage(){
     };
     if(values.name.length<2||!values.event_type||!values.event_date)throw Error("Preencha nome, evento e data desejada.");
     if(!values.email||!values.phone||!/^\d{10,15}$/.test(values.phone.replace(/\D/g,"")))throw Error("Informe um e-mail e um telefone válidos.");
+    Object.assign(values,cancellationPatch(f,values.status,req.status,"rejected"));
     await updateEntityWithAudit({client:sb,audit,table:"so_booking_requests",entity:"booking_request",id:req.id,values,previous:{name:req.name,event_type:req.event_type,event_date:req.event_date,status:req.status}});
     toast("Solicitação atualizada.");
     await render();
@@ -1553,7 +1599,7 @@ function bindPage(){
   openCrudDialog({
    title:"Estornar / excluir pagamento",
    subtitle:`${money(pay.amount)} · ${pay.so_receivables?.so_contracts?.so_clients?.name||""}`,
-   fieldsHtml:`<label class="full">Motivo do estorno/exclusão<input name="reason" required value="Correção de lançamento"></label>`,
+   fieldsHtml:`<label class="full">Motivo do estorno/exclusão<textarea name="reason" rows="3" maxlength="300" required></textarea></label>`,
    submitLabel:"Confirmar estorno",
    danger:true,
    onSubmit:async f=>{

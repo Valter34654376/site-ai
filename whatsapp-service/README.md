@@ -58,7 +58,11 @@ a alterações, interrupções e restrições impostas pelo WhatsApp.
 ## Avisos do painel
 
 A migração `whatsapp_activity_outbox` registra contratos novos, pagamentos
-confirmados e aprovações de solicitações de evento. Ela começa a capturar
+confirmados e aprovações de solicitações de evento. A migração
+`whatsapp_cancellation_notices` também registra contratos e reservas cancelados,
+solicitações recusadas e pagamentos estornados. O painel grava o motivo no
+cancelamento ou na recusa. Os estornos usam a informação do lançamento.
+A fila começa a capturar
 eventos quando o hash SHA-256 da chave do despachante é instalado em
 `solar_wa_activity.config`. O serviço usa a mesma chave aleatória em
 `WA_NOTIFY_TOKEN`. O serviço recebe os avisos do painel e prepara um envio
@@ -67,6 +71,7 @@ individual do remetente verificado para cada número na lista de transmissão.
 Os eventos esperam no Supabase enquanto o serviço está indisponível. Cada ID
 de evento é registrado uma vez no volume junto com os envios para a lista no
 momento da transferência. O Supabase descarta o conteúdo após a confirmação.
-O serviço aguarda a conexão do remetente antes de liberar a fila. Confira
-aceite e entrega no histórico da central. O modelo de mensagem fica em
+O serviço aguarda a conexão do remetente antes de liberar a fila. Os avisos
+automáticos incluem a marca do site público e o texto da ocorrência na legenda.
+Confira aceite e entrega no histórico da central. O modelo de mensagem fica em
 `notifications.js`.
