@@ -8,7 +8,11 @@ const read = (name: string) => Deno.env.get(name);
 const project = read("SUPABASE_URL") || "";
 const publicKey = read("SUPABASE_ANON_KEY") || "";
 const serviceKey = read("SUPABASE_SERVICE_ROLE_KEY") || "";
-const panel = read("PAYMENTS_PANEL_ORIGIN") || "https://solar-opara-gestao-v4.onrender.com";
+const railwayPanel = "https://solar-opara-web-production.up.railway.app";
+const legacyPanel = "https://solar-opara-gestao-v4.onrender.com";
+const configuredPanel = read("PAYMENTS_PANEL_ORIGIN");
+const panel = configuredPanel && configuredPanel !== legacyPanel ? configuredPanel : railwayPanel;
+const allowedPanelOrigins = new Set([panel, railwayPanel, legacyPanel, "https://solar-opara-web-production-311b3e61.up.railway.app"]);
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const encoder = new TextEncoder();
 const banks = new Map<Environment, Bank>();
@@ -78,9 +82,9 @@ function hex(value: ArrayBuffer) {
   return Array.from(new Uint8Array(value), v => v.toString(16).padStart(2, "0")).join("");
 }
 
-async function linkFor(id: string) {
+async function linkFor(id: string, origin: string) {
   const signature = await crypto.subtle.sign("HMAC", await signingKey(), encoder.encode(`checkout:${id}`));
-  return `${panel}/pagar.html#${id}.${hex(signature)}`;
+  return `${origin}/pagar.html#${id}.${hex(signature)}`;
 }
 
 async function proofId(proof: unknown) {
@@ -106,12 +110,12 @@ async function patch(checkout: Checkout, values: Json): Promise<Checkout> {
   return current[0] ?? checkout;
 }
 
-async function panelCheckout(checkout: Checkout | null) {
+async function panelCheckout(checkout: Checkout | null, origin: string) {
   if (!checkout) return null;
   const open = checkout.state === "open" && Date.parse(checkout.expires_at) > Date.now();
   return {
     method: checkout.method, amount: checkout.amount_cents, expires: checkout.expires_at, state: checkout.state,
-    link: open ? await linkFor(checkout.id) : null,
+    link: open ? await linkFor(checkout.id, origin) : null,
   };
 }
 
@@ -279,19 +283,19 @@ async function requestBody(request: Request): Promise<Json> {
   catch { throw new RequestError(400, "Requisição inválida."); }
 }
 
-function json(body: unknown, httpStatus = 200): Response {
-  return Response.json(body, { status: httpStatus, headers: {
-    "Access-Control-Allow-Origin": panel, "Access-Control-Allow-Methods": "POST, OPTIONS",
+Deno.serve(async request => {
+  const origin = request.headers.get("origin");
+  const allowedOrigin = origin && allowedPanelOrigins.has(origin) ? origin : null;
+  const checkoutOrigin = allowedOrigin ?? panel;
+  const json = (body: unknown, httpStatus = 200): Response => Response.json(body, { status: httpStatus, headers: {
+    ...(allowedOrigin ? { "Access-Control-Allow-Origin": allowedOrigin } : {}),
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Access-Control-Allow-Headers": "content-type, x-solar-session", Vary: "Origin",
     "Cache-Control": "no-store, max-age=0", "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow",
   } });
-}
-
-Deno.serve(async request => {
-  const origin = request.headers.get("origin");
   try {
-    if (origin && origin !== panel) throw new RequestError(403, "Origem não autorizada.");
+    if (origin !== null && !allowedOrigin) throw new RequestError(403, "Origem não autorizada.");
     if (request.method === "OPTIONS") return json({ ok: true });
     if (request.method !== "POST") return json({ error: "Método inválido." }, 405);
     if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") {
@@ -311,10 +315,10 @@ Deno.serve(async request => {
     }
     const id = body.receivable;
     if (typeof id !== "string" || !uuid.test(id)) throw new RequestError(422, "Selecione uma cobrança válida.");
-    if (body.action === "lookup") return json({ checkout: await panelCheckout(await getCheckout(id)) });
-    if (body.action === "check") return json({ checkout: await panelCheckout(await checkOne(id)) });
+    if (body.action === "lookup") return json({ checkout: await panelCheckout(await getCheckout(id), checkoutOrigin) });
+    if (body.action === "check") return json({ checkout: await panelCheckout(await checkOne(id), checkoutOrigin) });
     if (body.action === "issue" && (method === "pix" || method === "boleto")) {
-      return json({ checkout: await panelCheckout(await issue(id, method, body, actor.id)) });
+      return json({ checkout: await panelCheckout(await issue(id, method, body, actor.id), checkoutOrigin) });
     }
     throw new RequestError(400, "Ação inválida.");
   } catch (error) {

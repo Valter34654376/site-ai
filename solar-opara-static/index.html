@@ -78,7 +78,7 @@ table input,table select{min-width:180px}
 <script type="module">
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0";
 import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
-import { loadDashboard, renderDashboard, bindDashboard, readRows } from "./dashboard.js";
+import { loadDashboard, renderDashboard, bindDashboard, readRows } from "./dashboard.js?v=2";
 import { bindPaymentSetup, openOnlinePayment, paymentRequest, renderPaymentSetup } from "./payments-online.js";
 import { bindExpenses, renderExpenses, renderExpenseDialog } from "./expenses.js?v=6";
 import { bindDre, currentDreMonth, drePeriod, loadDre, loadDreComparison, renderDre } from "./dre.js?v=layout4";
@@ -934,12 +934,15 @@ async function recebimentosOnline(){
 }
 const expandedChargePlans=new Set();
 async function receber(){
- const [receivables,payments,{data:links}]=await Promise.all([
+ const [receivables,payments,onlineReceipts,{data:links}]=await Promise.all([
   readRows(sb,"so_receivables","id,contract_id,description,amount,due_date,status,so_contracts(event_name,event_date,status,payment_terms,so_clients(name))"),
   readRows(sb,"so_payments","id,receivable_id,amount",query=>query.eq("reversed",false)),
+  readRows(sb,"so_online_transactions","payment_id",undefined,"payment_id"),
   onlineStates()
  ]);
  const protectedReceivables=new Set((links||[]).map(link=>link.receivable_id));
+ const onlinePaymentIds=new Set(onlineReceipts.map(row=>row.payment_id));
+ const bankReceivables=new Set(payments.filter(row=>onlinePaymentIds.has(row.id)).map(row=>row.receivable_id));
  const paidByReceivable=new Map();
  for(const item of payments)paidByReceivable.set(item.receivable_id,(paidByReceivable.get(item.receivable_id)||0)+Math.round(Number(item.amount)*100));
  const today=saoPauloDay.format(new Date());
@@ -965,6 +968,10 @@ async function receber(){
   const id=esc(item.id);
   const openParcel=canRecordPayment()&&!online&&!cancelled?
    '<div class="row record-primary-action"><button type="button" class="btn small gray" data-pix="'+id+'">Abrir parcela</button></div>':"";
+  const manualStatus=canRecordPayment()&&!online&&!cancelled?[
+   balance>0?'<button type="button" class="btn small gray" data-pix="'+id+'">Marcar como pago</button>':"",
+   paid>0&&!bankReceivables.has(item.id)?'<button type="button" class="btn small gray" data-reopen-payment="'+id+'">Marcar como não pago</button>':""
+  ].join(""):"";
   const actions=[
    canRecordPayment()&&(online||eligible)?'<button type="button" class="btn small" data-online-payment="'+id+'">'+(online?"Ver link":"Link de pagamento")+'</button>':"",
    canRecordPayment()&&!online&&!cancelledContract?'<button type="button" class="btn small gray" data-edit-parcel="'+id+'">Editar parcela</button>':"",
@@ -974,7 +981,8 @@ async function receber(){
   group.rows.push('<tr><td>'+dateBR(item.due_date)+'</td><td>'+money(item.amount)+'<br><small class="muted">'+esc(item.description)+'</small>'+openParcel+'</td>'+
    '<td>'+esc(item.so_contracts?.payment_terms||"PIX")+'</td><td><span class="badge '+cls+'">'+label+'</span>'+
    (partial?'<br><small class="muted">Recebido '+money(paid/100)+'</small>':"")+
-   (online?'<br><small class="muted">Cobrança online</small>':"")+'</td><td><div class="row">'+actions+'</div></td></tr>');
+   (online?'<br><small class="muted">Cobrança online</small>':"")+
+   (manualStatus?'<div class="row record-primary-action">'+manualStatus+'</div>':"")+'</td><td><div class="row">'+actions+'</div></td></tr>');
  }
  const plans=Array.from(groups,([key,group])=>{
   const {contract,rows,overdue,outstanding,cancelledCount}=group;
@@ -1134,6 +1142,31 @@ function openParcelEditor(receivableId){
  if(!canRecordPayment())return;
  return openEditParcelModal($("#parcelModal"),receivableId,{client:sb,audit,esc,money,toast,refresh:render});
 }
+async function reopenUnpaid(receivableId){
+ if(!canRecordPayment())return;
+ try{
+  const payments=await readRows(sb,"so_payments","id,amount",q=>q.eq("receivable_id",receivableId).eq("reversed",false));
+  if(!payments.length){toast("Esta cobrança já está em aberto.");return render()}
+  const total=payments.reduce((sum,item)=>sum+Math.round(Number(item.amount)*100),0)/100;
+  openCrudDialog({
+   title:"Marcar como não pago",
+   subtitle:`${money(total)} em recebimentos manuais vinculados. A confirmação estorna esses lançamentos e reabre o saldo da cobrança.`,
+   fieldsHtml:'<label class="full">Motivo do estorno<textarea name="reason" rows="3" maxlength="300" required></textarea></label>',
+   submitLabel:"Confirmar estorno e reabrir",
+   danger:true,
+   onSubmit:async f=>{
+    const reason=String(f.get("reason")||"").trim();
+    if(!reason)throw Error("Informe o motivo do estorno.");
+    const {error}=await sb.rpc("so_reopen_manual_receivable",{
+     p_receivable_id:receivableId,p_payment_ids:payments.map(row=>row.id),p_amount:total,p_reason:reason
+    });
+    if(error)throw Error(error.message);
+    toast("Cobrança reaberta. Estorno registrado no histórico.");
+    await render();
+   }
+  });
+ }catch(error){toast(error?.message||"Não foi possível consultar os recebimentos.")}
+}
 async function openPix(rid,paymentId){
  if(!canRecordPayment())return;
  const dialog=$("#pixModal");
@@ -1199,6 +1232,7 @@ async function openPix(rid,paymentId){
  };
  const form=dialog.querySelector("#pf");
  if(!form)return;
+ const requestId=paymentId?null:crypto.randomUUID();
  form.onsubmit=async e=>{
   e.preventDefault();
   const f=new FormData(form),amount=Number(f.get("amount")),method=String(f.get("method")),ref=String(f.get("reference")).trim();
@@ -1212,30 +1246,21 @@ async function openPix(rid,paymentId){
   if(editParcel)editParcel.disabled=true;
   dialog.oncancel=e=>e.preventDefault();
   errorBox.hidden=true;
-  let saved=false;
   try{
-   const {data:current,error:currentError}=await sb.from("so_payments").select("id,amount").eq("receivable_id",rid).eq("reversed",false);
-   if(currentError)throw Error(currentError.message);
-   const currentPaid=(current||[]).filter(x=>x.id!==paymentId).reduce((a,x)=>a+Math.round(Number(x.amount)*100),0);
-   if(currentPaid+Math.round(amount*100)>total)throw Error("O saldo mudou. Feche e reabra o formulário antes de registrar o pagamento.");
    const enteredDate=String(f.get("paid_at"));
    const paid_at=payment&&enteredDate===localAt?payment.paid_at:new Date(enteredDate).toISOString();
-   const values={amount,method,reference:ref||null,notes:String(f.get("notes")),paid_at};
-   const write=payment?sb.from("so_payments").update(values).eq("id",paymentId).eq("reversed",false):sb.from("so_payments").insert({...values,receivable_id:rid});
-   const {data:row,error:writeError}=await write.select("id").single();
-   if(writeError)throw Error(writeError.message);
-   saved=true;
-   const {data:all,error:listError}=await sb.from("so_payments").select("amount").eq("receivable_id",rid).eq("reversed",false);
-   if(listError)throw Error(listError.message);
-   const sum=(all||[]).reduce((a,x)=>a+Math.round(Number(x.amount)*100),0);
-   const status=sum>=total?"paid":sum>0?"partial":"pending";
-   const {error:updateError}=await sb.from("so_receivables").update({status}).eq("id",rid);
-   if(updateError)throw Error(updateError.message);
-   await audit(payment?"update":"confirm_payment","payment",row.id,{amount,method,receivable_id:rid});
+   const {error}=await sb.rpc("so_save_manual_payment",{
+    p_receivable_id:rid,p_payment_id:paymentId||null,p_new_payment_id:requestId,p_amount:amount,
+    p_method:method,p_reference:ref||null,p_notes:String(f.get("notes")),p_paid_at:paid_at
+   });
+   if(error)throw Error(error.message);
    toast(payment?"Pagamento atualizado.":"Pagamento confirmado e registrado como "+method+".");
   }catch(err){
-   if(!saved){showError(err.message||String(err));submit.disabled=cancel.disabled=false;if(editParcel)editParcel.disabled=false;dialog.oncancel=null;return}
-   toast("Pagamento salvo. Não foi possível concluir a atualização da cobrança ou do histórico: "+err.message);
+   showError(err.message||String(err));
+   submit.disabled=cancel.disabled=false;
+   if(editParcel)editParcel.disabled=false;
+   dialog.oncancel=null;
+   return;
   }
   dialog.close();
   render();
@@ -1703,6 +1728,7 @@ function bindPage(){
 
  document.querySelectorAll("[data-doc]").forEach(b=>b.onclick=()=>showDoc(b.dataset.doc,false));document.querySelectorAll("[data-manual]").forEach(b=>b.onclick=()=>showDoc(b.dataset.manual,true));document.querySelectorAll("[data-pix]").forEach(b=>b.onclick=()=>openPix(b.dataset.pix));document.querySelectorAll("[data-print-charge]").forEach(b=>b.onclick=()=>printCharge(b.dataset.printCharge));document.querySelectorAll("[data-payment-plan]").forEach(b=>b.onclick=()=>printPaymentPlan(b.dataset.paymentPlan));document.querySelectorAll("[data-receipt]").forEach(b=>b.onclick=()=>printReceipt(b.dataset.receipt));
  document.querySelectorAll("[data-payment-edit]").forEach(b=>b.onclick=()=>openPix(b.dataset.receivable,b.dataset.paymentEdit));
+ document.querySelectorAll("[data-reopen-payment]").forEach(b=>b.onclick=()=>reopenUnpaid(b.dataset.reopenPayment));
  document.querySelectorAll("[data-edit-parcel]").forEach(b=>b.onclick=()=>openParcelEditor(b.dataset.editParcel));
  const expenses=$(".expense-page");
  if(expenses)bindExpenses(expenses,{client:sb,audit,notify:toast,refresh:render,records:window.__solarExpenses||[]});

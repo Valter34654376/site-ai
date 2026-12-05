@@ -20,13 +20,13 @@ const addDays = (day, days) => isoDay(new Date(Date.parse(day) + days * dayMs));
 const byDate = (a, b) => a.date.localeCompare(b.date);
 const monthDate = key => new Date(`${key}-01T12:00:00Z`);
 
-export async function readRows(client, table, columns, filter = query => query) {
+export async function readRows(client, table, columns, filter = query => query, cursorColumn = "id") {
   const rows = [];
   let total = null;
   while (total === null || rows.length < total) {
     const options = rows.length ? {} : { count: "exact" };
-    let query = filter(client.from(table).select(columns, options)).order("id").limit(500);
-    if (rows.length) query = query.gt("id", rows.at(-1).id);
+    let query = filter(client.from(table).select(columns, options)).order(cursorColumn).limit(500);
+    if (rows.length) query = query.gt(cursorColumn, rows.at(-1)[cursorColumn]);
     const { data, error, count } = await query;
     if (error) throw error;
     if (!data?.length) break;

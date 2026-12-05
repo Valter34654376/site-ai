@@ -1,6 +1,6 @@
 # Recebimentos Sicoob no Solar Opará
 
-O painel Render usa a função `solar-payments` e a migração `online_payments`. A emissão vem do saldo registrado da parcela. O link do cliente vence e expõe apenas valor, forma, prazo, situação e código de pagamento.
+O painel na Railway usa a função `solar-payments` com a migração `online_payments`. A emissão vem do saldo registrado da parcela. O link do cliente vence e expõe apenas valor, forma, prazo, situação e código de pagamento. A função valida os domínios autorizados do painel e gera o link no domínio da sessão que solicitou a cobrança.
 
 ## Credenciais no servidor
 
